@@ -257,6 +257,46 @@ void setStatus(const std::string& l1, const std::string& l2) {
 // (a 19.7 s freeze during the load, none on a machine with it off). sim/weather/region/weather_source is 1 ("Real Weather") and
 // change_mode 7 ("Using Real Weather") then. Checked every 10 s; logged when it changes; the menu says so.
 void baseSteady();
+// 5.1.10 (cloud_brightness): X-Plane 12's own cloud lighting, made lighter or darker. X-Plane has no public setting for it; these are its
+// private art controls for the ambient (sky) light on its volumetric clouds (names as in X-Plane 12.4), scaled from the values X-Plane
+// itself holds (read the first time and whenever X-Plane sets them again). 1.0 leaves them alone; the values X-Plane had are put back
+// when the slider returns to 1.0 and when WXPlane is switched off. Not in this X-Plane, or not writable: the slider says so, nothing is written.
+struct CloudLookRef { const char* name; XPLMDataRef dr; bool looked; bool have; float orig, wrote; };
+CloudLookRef g_cloudLook[2] = {{"sim/private/controls/new_clouds/ambient_strength", nullptr, false, false, 0, 0},
+                               {"sim/private/controls/new_clouds/ambient_minimum", nullptr, false, false, 0, 0}};
+bool g_cloudLookAvailable = false;
+void cloudLook(bool putBack = false) {
+    const double k = g_cfg.cloudBrightness;
+    const bool active = !putBack && g_pluginEnabled && std::fabs(k - 1.0) > 0.005;
+    bool any = false;
+    for (auto& c : g_cloudLook) {
+        if (!c.looked) {
+            c.looked = true;
+            c.dr = XPLMFindDataRef(c.name);
+            if (!c.dr) logf("cloud brightness: %s is not in this X-Plane", c.name);
+            else if (!XPLMCanWriteDataRef(c.dr)) { logf("cloud brightness: %s is not writable in this X-Plane", c.name); c.dr = nullptr; }
+        }
+        if (!c.dr) continue;
+        any = true;
+        const float cur = XPLMGetDataf(c.dr);
+        if (!std::isfinite(cur)) continue;
+        if (active) {
+            if (!c.have || std::fabs(cur - c.wrote) > 1e-5f * std::max(1.0f, std::fabs(c.wrote))) {   // first time, or X-Plane set its own again
+                if (c.have) logf("cloud brightness: X-Plane set %s to %.4g itself (WXPlane had %.4g): scaling from that now", c.name, cur, c.wrote);
+                else logf("cloud brightness: %s is %.4g in X-Plane", c.name, cur);
+                c.orig = cur; c.have = true;
+            }
+            const float want = (float)(c.orig * k);
+            if (std::fabs(cur - want) > 1e-6f) XPLMSetDataf(c.dr, want);
+            c.wrote = want;
+        } else if (c.have) {
+            XPLMSetDataf(c.dr, c.orig);
+            logf("cloud brightness: %s put back to X-Plane's %.4g%s", c.name, c.orig, putBack ? " (WXPlane switched off)" : "");
+            c.have = false;
+        }
+    }
+    g_cloudLookAvailable = any;
+}
 void realWeatherCheck() {
     static XPLMDataRef drSrc = XPLMFindDataRef("sim/weather/region/weather_source"), drMode = XPLMFindDataRef("sim/weather/region/change_mode");
     static XPLMDataRef drVar = XPLMFindDataRef("sim/weather/region/variability_pct");
@@ -2618,6 +2658,7 @@ void applyResult(const wx::FetchResult& res, bool fromFetch) {
     // search radius). Each record holds a smooth inverse-distance blend of the nearest stations (the closest one dominates), so
     // the weather changes gradually from airport to airport and no two stations compete over the same spot.
     int fillCount = 0, fillUnderStorm = 0;
+    int fadedLow = 0, fadedShowers = 0, fadedRecs = 0;   // 5.1.10 (local_weather_nm): low cloud and showers faded out of gap-fill records far from their airport
     if (g_cfg.fillGaps && g_cfg.stationRadiusAuto && !res.stations.empty()) {
         auto addGrid = [&](int cellNm, double rMin, double rMax, const char* tag) {
             const double stepLat = cellNm / 60.0;
@@ -2672,6 +2713,11 @@ void applyResult(const wx::FetchResult& res, bool fromFetch) {
                     wx::Station syn = wx::blendAt(res.stations, latc, lonc);
                     wx::XpWx x = wx::buildXp(syn, g_cfg, now, &res.aloft, anyFog && fogNear(syn.lat, syn.lon, cellNm * g_cfg.fillRadiusFactor, now));
                     if (x.fogLayerApplied) { x.clouds[0] = wx::XpCloud(); x.fogLayerApplied = false; }
+                    {   // 5.1.10: the nearest airport's low cloud and showers only hold near it
+                        const wx::LocalFade lf = wx::fadeLocalWeather(x, syn.report, nearest->elevM, nd, g_cfg.localWeatherNm);
+                        fadedLow += lf.lowLayers; fadedShowers += lf.showers;
+                        if (lf.lowLayers || lf.showers) ++fadedRecs;
+                    }
                     valFixes += wx::validateXp(x, false, &valNote);
                     if (g_cfg.radar && res.radar.ok && res.radar.natural)
                         x.precip = 0.0f;   // natural picture: a tile only stands outside the radar's echoes, so no rain (a "-RA" blended in from a
@@ -2942,6 +2988,9 @@ void applyResult(const wx::FetchResult& res, bool fromFetch) {
     if (res.noaaFixes > 0 || res.filledElements > 0)
         logf("NOAA crosscheck: %d of %zu reports corrected or completed from NOAA's decoded fields, %d missing elements filled from neighbouring stations",
              res.noaaFixes, res.stations.size(), res.filledElements);
+    if (fadedRecs > 0)
+        logf("local weather: %d gap-fill record(s) far from their airport with its low cloud (%d layer(s)) or shower rain (%d) faded out - "
+             "they hold near the airport only (local_weather_nm = %.0f; 0 copies them out to the search radius as before 5.1.10)", fadedRecs, fadedLow, fadedShowers, g_cfg.localWeatherNm);
     logf("update (+%d s after the sim started running): %zu stations, %d gap-fill records (%d left out under storms), %d storm cells, %zu changed, %zu removed%s%s", g_loopStarted ? (int)std::chrono::duration<double>(Clock::now() - g_enabledAt).count() : -1, res.stations.size(), fillCount, fillUnderStorm, stormCount, todo.size(), gone.size(), full ? " (full)" : (res.radarOnly ? " (radar only)" : ""),
          (g_pendingTodo.empty() && g_pendingGone.empty()) ? "" : " [queued, sent a few at a time]");
     if (g_cfg.radar) {
@@ -3840,7 +3889,7 @@ float flightLoop(float, float, int, void*) {
     }
     {
         static Clock::time_point nextRegion{};
-        if (Clock::now() >= nextRegion) { nextRegion = Clock::now() + std::chrono::seconds(20); if (g_firstApplyDone) baseSteady(); regionTick(); }
+        if (Clock::now() >= nextRegion) { nextRegion = Clock::now() + std::chrono::seconds(20); if (g_firstApplyDone) baseSteady(); regionTick(); cloudLook(); }
     }
     windshearTick();
     dryRunwayTick();
@@ -4250,6 +4299,7 @@ void uiBuildTablet(const wx::UiFonts& fonts, float w, float h) { uiBuildAny(font
 void uiBuildAny(const wx::UiFonts& fonts, float w, float h, bool poppedOut, bool tablet) {
     wx::UiData d;
     d.res = &g_lastRes; d.haveData = g_haveLast; d.cfg = &g_cfg; d.now = std::time(nullptr);
+    d.cloudLookAvailable = g_cloudLookAvailable;
     d.extraServices = g_turbFetch.services(d.now);
     if (g_cfg.worldMetars) d.worldStations = g_worldMetars.stations();   // also downloaded for xp_metar_file alone: the map only with world_metars
     d.farView = g_farField.data();
@@ -4310,6 +4360,8 @@ void uiBuildAny(const wx::UiFonts& fonts, float w, float h, bool poppedOut, bool
     if (act.maxTurbChanged || act.maxTurbReleased) g_cfg.maxTurbulence = std::max(0.0, std::min(1.0, act.maxTurb));
     if (act.wsOddsChanged || act.wsOddsReleased) g_cfg.windshearOdds = std::max(0.0, std::min(1.0, act.wsOdds));
     if (act.wsOddsReleased) wx::saveConfig(g_cfgPath, g_cfg);
+    if (act.cloudBrightChanged || act.cloudBrightReleased) { g_cfg.cloudBrightness = std::max(0.5, std::min(2.0, act.cloudBright)); cloudLook(); }
+    if (act.cloudBrightReleased) { wx::saveConfig(g_cfgPath, g_cfg); logf("cloud brightness: set to %.0f %% (cloud_brightness = %.2f)", g_cfg.cloudBrightness * 100.0, g_cfg.cloudBrightness); }
     if (act.maxTurbReleased) {
         wx::saveConfig(g_cfgPath, g_cfg);
         if (g_cfg.enabled && g_haveLast) g_reapplyRequested = true;
@@ -4579,6 +4631,7 @@ PLUGIN_API void XPluginDisable(void) {
     updateCheckStop();   // before the HTTP clean-up below
     turbRestore("plugin disabled");
     regionRestore("plugin disabled");
+    cloudLook(true);
     destroyMapLayers();
     wx::httpGlobalCleanup();
     // Give weather back to X-Plane so our fog/cloud records don't outlive the plugin. The weather API may only be used from the

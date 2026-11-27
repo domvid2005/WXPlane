@@ -822,6 +822,56 @@ int fillMissing(std::vector<Station>& st, double rangeNm) {
     return filled;
 }
 
+LocalFade fadeLocalWeather(XpWx& x, const Report& src, double elevM, double distNm, double startNm) {
+    LocalFade out;
+    if (!(startNm > 0) || !(distNm > startNm)) return out;
+    double t = std::min(1.0, (distNm - startNm) / (2.0 * startNm));
+    const float keep = (float)(1.0 - t * t * (3.0 - 2.0 * t));   // 1 at startNm, 0 at 3 x startNm
+    // low cloud
+    auto modelCoverNear = [&](float baseM) {   // the model's cover from 150 m under the base to 300 m over it (highest), 0 without a profile
+        float m = 0.0f;
+        const auto& p = x.modelProfM;
+        for (size_t i = 0; i < p.size(); ++i) {
+            if (p[i].first >= baseM - 150.0f && p[i].first <= baseM + 300.0f) m = std::max(m, p[i].second);
+            if (i + 1 < p.size() && p[i].first < baseM && p[i + 1].first > baseM) {   // between two levels: interpolated at the base
+                const float f = (baseM - p[i].first) / (p[i + 1].first - p[i].first);
+                m = std::max(m, p[i].second + f * (p[i + 1].second - p[i].second));
+            }
+        }
+        return m;
+    };
+    for (auto& c : x.clouds) {
+        if (!(c.coverage > 0.0f) || c.type < 0.5f || c.baseM >= (float)elevM + 305.0f) continue;   // cirrus, or not low
+        const float m = std::min(c.coverage, modelCoverNear(c.baseM));
+        const float cov = c.coverage * keep + (1.0f - keep) * m;
+        if (cov >= c.coverage - 1e-4f) continue;
+        ++out.lowLayers;
+        if (cov < 0.05f) c = XpCloud();
+        else c.coverage = cov;
+    }
+    // showers
+    bool convective = false, steady = false;
+    size_t i = 0;
+    const std::string& w = src.wxText;
+    while (i < w.size()) {
+        size_t j = w.find(' ', i);
+        if (j == std::string::npos) j = w.size();
+        const std::string tok = w.substr(i, j - i);
+        i = j + 1;
+        const bool sh = tok.find("SH") != std::string::npos || tok.find("TS") != std::string::npos;
+        if (sh) { convective = true; continue; }
+        for (const char* pc : {"RA", "DZ", "SN", "PL", "GR", "GS", "SG", "IC", "UP"}) if (tok.find(pc) != std::string::npos) steady = true;
+    }
+    if (!convective || steady) return out;
+    const bool obscured = src.fog || src.shallowFog || src.patchyFog || src.mist || src.haze || w.find("FU") != std::string::npos ||
+                          w.find("DU") != std::string::npos || w.find("SA") != std::string::npos || w.find("VA") != std::string::npos;
+    const float p0 = x.precip, v0 = x.visM;
+    x.precip *= keep;
+    if (!obscured && x.visM < 10000.0f) x.visM = x.visM + (1.0f - keep) * (10000.0f - x.visM);
+    if (x.precip < p0 - 1e-4f || x.visM > v0 + 1.0f) ++out.showers;
+    return out;
+}
+
 Station blendAt(const std::vector<Station>& st, double lat, double lon) {
     struct Near { const Station* s; double d; };
     std::vector<Near> order;

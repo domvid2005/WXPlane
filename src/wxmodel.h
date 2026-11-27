@@ -144,4 +144,15 @@ int spreadHighCloud(std::vector<Station>& stations, double rangeNm = 80.0);
 // Clouds and weather phenomena come from the nearest station; ground fog stays at its airport.
 Station blendAt(const std::vector<Station>& stations, double lat, double lon);
 
+// 5.1.10: what an airport reports that only holds near it, faded out of a gap-fill record distNm from that airport (the one whose
+// clouds and weather blendAt copied): full up to startNm, gone at 3 x startNm (smoothly). startNm 0: nothing is faded.
+//  - low cloud, base under 1,000 ft above the airport (scud under a shower, a local stratus patch): kept far out only as far as the global
+//    model has cloud at that height there (x.modelProfM), so a widespread low overcast stays;
+//  - shower and thunderstorm rain (SH, TS, VCSH) and the visibility they bring: rain fades to none, and the visibility goes up to 10 km,
+//    unless the report also has steady precipitation or mist, haze, fog, smoke, dust or sand (those are not local).
+// 2026-11-27, Mildura (YMIA, the only airport within 120 nm): "+SHRA SCT004" with 1200 m was copied into every gap-fill record out to
+// 120 nm, and a customer saw ribbons of cloud along the ground. Returns what it changed (for the log).
+struct LocalFade { int lowLayers = 0, showers = 0; };
+LocalFade fadeLocalWeather(XpWx& x, const Report& src, double elevM, double distNm, double startNm);
+
 } // namespace wx

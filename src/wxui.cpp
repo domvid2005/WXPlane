@@ -3615,6 +3615,29 @@ void tabSettings(const UiData& d, const UiFonts& f, UiActions& act) {
     panelEnd();
     ImGui::SameLine(0, 12);
     if (panelBegin("settings2", ImVec2(0, H), nf)) {
+        sectionTitle(f, "Clouds");
+        {   // 5.1.10: X-Plane's cloud lighting, darker or lighter (100 % = X-Plane's own); the knob glides, the value applies as it moves and
+            // is saved when let go
+            static float shown = -1, target = -1;
+            static bool held = false;
+            const float cfgV = d.cfg ? (float)d.cfg->cloudBrightness : 1.0f;
+            if (shown < 0 || (!held && std::fabs(target - shown) < 1e-4f && std::fabs(cfgV - target) > 0.005f)) shown = target = cfgV;
+            const bool na = !d.cloudLookAvailable;
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Cloud brightness");
+            ImGui::SameLine(130);
+            const float before = shown;
+            bool released = false;
+            const float w = ImGui::GetContentRegionAvail().x - 56;
+            held = smoothSlider("##cloudbright", shown, target, 0.5f, 2.0f, ImVec2(w, ImGui::GetFrameHeight()), false, "", released, na, 0.25f, 0.04f);
+            ImGui::SameLine(0, 8);
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("%.0f %%", shown * 100.0f);
+            if (!na && std::fabs(shown - before) > 1e-5f) { act.cloudBrightChanged = true; act.cloudBright = shown; }
+            if (!na && released) { act.cloudBrightReleased = true; act.cloudBright = target; }
+            mutedWrapped(na ? "Not available in this X-Plane version." : "100 % is X-Plane's own look. Lower darkens the shaded sides and bases of the clouds, higher lightens them.");
+        }
+        ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
         sectionTitle(f, "Map & radar");
         mutedWrapped("Radar is always on: NOAA MRMS over the US, EUMETNET OPERA over Europe. The buttons above the map choose its layers (radar, map, "
                      "airports, turbulence, winds, clouds, pilot reports, AIRMETs, SIGMETs); the slider beside it sets the altitude of the turbulence, "

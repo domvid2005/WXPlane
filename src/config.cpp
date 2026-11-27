@@ -37,6 +37,8 @@ bool loadConfig(const std::string& path, Config& c) {
         if (k == "storm_support") { c.stormSupport = toBool(v); continue; }
         if (k == "xp_base_clear") { c.xpBaseClear = toBool(v); continue; }
         if (k == "xp_base_pressure") { c.xpBasePressure = toBool(v); continue; }
+        if (k == "local_weather_nm") { c.localWeatherNm = std::max(0.0, std::min(60.0, std::atof(v.c_str()))); continue; }
+        if (k == "cloud_brightness") { c.cloudBrightness = std::max(0.5, std::min(2.0, std::atof(v.c_str()))); continue; }
         if (k == "pressure_anchor_nm") { c.pressureAnchorNm = std::max(0.0, std::min(200.0, std::atof(v.c_str()))); continue; }
         if (k == "pressure_model_check") { c.pressureModelCheck = toBool(v); continue; }
         if (k == "detailed_log") { c.detailedLog = toBool(v); continue; }
@@ -225,6 +227,8 @@ bool saveConfig(const std::string& path, const Config& c) {
       << "storm_support = " << (c.stormSupport ? 1 : 0) << "\n"
       << "xp_base_clear = " << (c.xpBaseClear ? 1 : 0) << "\n"
       << "xp_base_pressure = " << (c.xpBasePressure ? 1 : 0) << "\n"
+      << "local_weather_nm = " << c.localWeatherNm << "\n"
+      << "cloud_brightness = " << c.cloudBrightness << "\n"
       << "detailed_log = " << (c.detailedLog ? 1 : 0) << "\n"
       << "avitab_tab = " << (c.avitabTab ? 1 : 0) << "\n"
       << "avitab_icon_x = " << c.avitabIconX << "\n"

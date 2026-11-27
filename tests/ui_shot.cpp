@@ -218,6 +218,7 @@ int main(int argc, char** argv) {
 
     UiData d;
     d.res = &res; d.haveData = true; d.cfg = &cfg; d.now = now;
+    d.cloudLookAvailable = true;   // 5.1.10: X-Plane has the cloud lighting controls (the Settings tab's brightness slider)
     d.havePos = true; d.lat = 42.3606; d.lon = -71.0106; d.altFt = 22; d.trackDeg = 220; d.headingDeg = 220;
     d.nextUpdateS = 192;
     d.extraServices = {{"NOAA Aviation Weather Center", "pilot reports", SvcState::Degraded, "5 report(s), downloaded 02:40Z; failed: PIREPs: HTTP 502;", now - 600},
@@ -555,7 +556,7 @@ int main(int argc, char** argv) {
     // a newer WXPlane on the SkunkCrafts Updater: the yellow notice over the window, with its Dismiss button; then the blend ring
     // round the status dot at 64 %
     for (int pass = 0; pass < 2; ++pass) {
-        d.updateVersion = pass == 0 ? "5.1.10" : ""; d.blendProgress = pass == 1 ? 0.64f : -1.0f;
+        d.updateVersion = pass == 0 ? "5.1.11" : ""; d.blendProgress = pass == 1 ? 0.64f : -1.0f;
         for (int fr = 0; fr < 3; ++fr) { io.DeltaTime = 1.0f / 30.0f; ImGui::NewFrame(); d.forceTab = fr == 0 ? 0 : -1; UiActions act; uiDraw(d, f, W, H, false, act); ImGui::Render(); ++frames; }
         Canvas cv((int)(W * scale), (int)(H * scale));
         raster(cv, ImGui::GetDrawData(), tex, tw, th, scale);

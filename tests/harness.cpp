@@ -90,7 +90,8 @@ void XPLMGetPluginInfo(XPLMPluginID id, char* n, char* p, char* s, char* d) {
 int XPLMIsPluginEnabled(XPLMPluginID) { return 1; }
 // X-Plane's base (manual preset) clouds, rain and visibility: 83 cloud_coverage_percent[3], 84 rain_percent, 85 visibility_reported_sm
 static float g_baseCov[3] = {0, 0, 0}, g_baseRain = 0, g_baseVis = 20, g_baseSlp = 101325.0f;   // 86 sealevel_pressure_pas
-XPLMDataRef XPLMFindDataRef(const char* n) { if (std::strstr(n, "region/sealevel_pressure_pas")) return (void*)86; if (std::strstr(n, "region/cloud_coverage_percent")) return (void*)83; if (std::strstr(n, "region/rain_percent")) return (void*)84; if (std::strstr(n, "region/visibility_reported_sm")) return (void*)85; if (std::strstr(n, "region/change_mode")) return (void*)81; if (std::strstr(n, "region/variability_pct")) return (void*)82; if (std::strstr(n, "region/turbulence")) return (void*)79; if (std::strstr(n, "region/weather_source")) return (void*)80; return std::strstr(n, "use_real_weather") ? (void*)77 : std::strstr(n, "position/elevation") ? (void*)78 : std::strstr(n, "frame_rate_period") ? (void*)14 : std::strstr(n, "latitude") ? (void*)10 : std::strstr(n, "longitude") ? (void*)11 : std::strstr(n, "y_agl") ? (void*)13 : (void*)12; }
+static float g_ambStrength = 1.0f, g_ambMinimum = 0.25f;   // 87, 88: X-Plane's cloud lighting art controls (5.1.10 cloud_brightness)
+XPLMDataRef XPLMFindDataRef(const char* n) { if (std::strstr(n, "new_clouds/ambient_strength")) return (void*)87; if (std::strstr(n, "new_clouds/ambient_minimum")) return (void*)88; if (std::strstr(n, "region/sealevel_pressure_pas")) return (void*)86; if (std::strstr(n, "region/cloud_coverage_percent")) return (void*)83; if (std::strstr(n, "region/rain_percent")) return (void*)84; if (std::strstr(n, "region/visibility_reported_sm")) return (void*)85; if (std::strstr(n, "region/change_mode")) return (void*)81; if (std::strstr(n, "region/variability_pct")) return (void*)82; if (std::strstr(n, "region/turbulence")) return (void*)79; if (std::strstr(n, "region/weather_source")) return (void*)80; return std::strstr(n, "use_real_weather") ? (void*)77 : std::strstr(n, "position/elevation") ? (void*)78 : std::strstr(n, "frame_rate_period") ? (void*)14 : std::strstr(n, "latitude") ? (void*)10 : std::strstr(n, "longitude") ? (void*)11 : std::strstr(n, "y_agl") ? (void*)13 : (void*)12; }
 int XPLMGetDatavf(XPLMDataRef r, float* out, int off, int n) {
     if (r == (void*)79) { if (!out) return 13; for (int i = 0; i < n && off + i < 13; ++i) out[i] = g_turbArr[off + i]; return n; }
     if (r == (void*)83) { if (!out) return 3; int k = 0; for (; k < n && off + k < 3; ++k) out[k] = g_baseCov[off + k]; return k; }
@@ -99,7 +100,7 @@ int XPLMGetDatavf(XPLMDataRef r, float* out, int off, int n) {
     for (int i = 0; i < n && off + i < 13; ++i) out[i] = lv[off + i];
     return n;
 }
-float XPLMGetDataf(XPLMDataRef r) { return r == (void*)86 ? g_baseSlp : r == (void*)84 ? g_baseRain : r == (void*)85 ? g_baseVis : r == (void*)82 ? g_xpVariability : r == (void*)14 ? 0.01f : g_agl; }
+float XPLMGetDataf(XPLMDataRef r) { return r == (void*)87 ? g_ambStrength : r == (void*)88 ? g_ambMinimum : r == (void*)86 ? g_baseSlp : r == (void*)84 ? g_baseRain : r == (void*)85 ? g_baseVis : r == (void*)82 ? g_xpVariability : r == (void*)14 ? 0.01f : g_agl; }
 static double g_elev = 0;
 double XPLMGetDatad(XPLMDataRef r) { return r == (void*)10 ? g_lat : r == (void*)78 ? g_elev : g_lon; }
 static std::string g_logAll;
@@ -244,7 +245,7 @@ int XPLMGetDatai(XPLMDataRef r) { return r == (void*)81 ? g_xpChangeMode : r == 
 XPLMDataTypeID XPLMGetDataRefTypes(XPLMDataRef r) { return r == (void*)77 ? xplmType_Int : xplmType_Int | xplmType_Float | xplmType_Double; }
 static int g_slpWritable = 1;   // HARNESS_EDGES: X-Plane's base sea-level pressure read-only
 int XPLMCanWriteDataRef(XPLMDataRef r) { return r == (void*)86 ? g_slpWritable : 1; }
-void XPLMSetDataf(XPLMDataRef r, float v) { if (r == (void*)82) g_xpVariability = v; if (r == (void*)84) g_baseRain = v; if (r == (void*)85) g_baseVis = v; if (r == (void*)86) g_baseSlp = v; }
+void XPLMSetDataf(XPLMDataRef r, float v) { if (r == (void*)82) g_xpVariability = v; if (r == (void*)84) g_baseRain = v; if (r == (void*)85) g_baseVis = v; if (r == (void*)86) g_baseSlp = v; if (r == (void*)87) g_ambStrength = v; if (r == (void*)88) g_ambMinimum = v; }
 void XPLMSetDatad(XPLMDataRef, double) {}
 int XPLMGetDatavi(XPLMDataRef, int* v, int, int n) { for (int i = 0; i < n; ++i) v[i] = 0; return n; }
 int XPLMCountDataRefs(void) { return 2; }
@@ -274,6 +275,7 @@ static bool g_operaLight = false;  // HARNESS_TOWERS: light, patchy rain with sp
 static bool g_operaStorm = false;  // HARNESS_SQUARES: a natural-looking European storm in the mock composite, and the model's cloud for it
 static bool g_jet = false;         // HARNESS_JET: open water under a jet stream, the tropopause low north of 42.5 N and high south of it
 static bool g_sparse = false;
+static bool g_mildura = false;   // HARNESS_MILDURA (5.1.10): YMIA the only airport, "+SHRA SCT004 BKN013 BKN019", 1200 m
 static std::string g_cwidAlt = "3036";   // CWID's altimeter setting: wrong by about 15 hPa; HARNESS_APPROACH_GRADIENT: 3012, a real gradient across the area   // HARNESS_SPARSE: Yellowknife, the other airports 74-110 nm away, one of them with a wrong altimeter setting
 static bool g_highField = false;   // HARNESS_HIGHFIELD: four fields around Denver, 1,500-1,800 m high, 15-20 C colder than standard
 static bool g_ocean = false, g_oceanModel = false; static int g_oceanMetar = 0;   // HARNESS_OCEAN: METAR searches answer HTTP 204 (open water)   // HARNESS_TURB: pilot reports served for /api/data/pirep
@@ -513,6 +515,24 @@ CURLcode curl_easy_perform(CURL* c) {
             b += "}}";
         }
         b += "]";
+        e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
+    }
+    if (g_mildura && e->url.find("api.open-meteo.com") != std::string::npos && e->url.find("cloud_cover_1000hPa") != std::string::npos) {
+        // the global model around Mildura: little low cloud (10 % at 1000 hPa), more at 850 hPa
+        const long t = (long)std::time(nullptr);
+        std::string one = "{\"latitude\":-34.2,\"longitude\":142.1,\"elevation\":55.0,\"hourly\":{\"time\":[" + std::to_string(t) + "],"
+                          "\"cloud_cover_1000hPa\":[10],\"geopotential_height_1000hPa\":[110],\"cloud_cover_850hPa\":[60],\"geopotential_height_850hPa\":[1500],"
+                          "\"cloud_cover_500hPa\":[0],\"geopotential_height_500hPa\":[5800],"
+                          "\"temperature_2m\":[21],\"dew_point_2m\":[20],\"pressure_msl\":[1009.0],\"wind_speed_10m\":[9],\"wind_direction_10m\":[10],"
+                          "\"wind_gusts_10m\":[15],\"visibility\":[20000],\"precipitation\":[0.2],\"snowfall\":[0],\"weather_code\":[80]}}";
+        std::string b = "[";
+        for (int k = 0; k < 9; ++k) b += (k ? "," : "") + one;
+        b += "]";
+        e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
+    }
+    if (g_mildura && e->url.find("aviationweather.gov/api/data/metar?bbox") != std::string::npos) {
+        static std::string b;
+        b = "[{\"icaoId\":\"YMIA\",\"lat\":-34.2292,\"lon\":142.0858,\"elev\":53,\"rawOb\":\"YMIA " + utcStamp(20) + " AUTO 01009KT 1200 +SHRA SCT004 BKN013 BKN019 21/21 Q1009\"}]";
         e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
     }
     if (g_sparse && e->url.find("api.open-meteo.com") != std::string::npos && e->url.find("cloud_cover_1000hPa") != std::string::npos) {
@@ -1458,6 +1478,60 @@ static int runEdges() {
     return g_fail ? 1 : 0;
 }
 
+// HARNESS_MILDURA (5.1.10): a customer flying near Mildura (YMIA, the only airport within 120 nm, "+SHRA SCT004 BKN013 BKN019" with 1200 m)
+// saw ribbons of cloud along the ground: YMIA's scud 400 ft up, its heavy shower and its 1200 m were copied into every gap-fill record out
+// to 120 nm. Now they fade out from 15 to 45 nm (the global model has only 10 % low cloud here), BKN013 and BKN019 still spread, and
+// YMIA's own record keeps all of it. Also the cloud brightness (cloud_brightness = 1.5): X-Plane's cloud lighting scaled, put back after.
+static int runMildura() {
+    const char* kCfg = hpath("WXPlane.cfg");
+    { FILE* f = std::fopen(kCfg, "w"); std::fputs("config_version = 31\nmanual_refresh_gap_s = 0\nradar = 0\nstartup_delay_s = 0\nstartup_wait_fps = 0\nstartup_staged = 0\nmax_age_hours = 40\nrealistic_turbulence = 0\nuse_atis = 0\ncloud_brightness = 1.5\n", f); std::fclose(f); }
+    g_mildura = true;
+    g_loadingFlag = 0;
+    const double yLat = -34.2292, yLon = 142.0858, yElev = 53.0;
+    g_lat = yLat; g_lon = yLon + 39.0 / 60.0 / std::cos(yLat * 3.14159265358979 / 180.0);   // 39 nm east, as in the screenshot
+    g_elev = 3000; g_agl = 2950;
+    char n[256], s[256], d[256];
+    CHECK(XPluginStart(n, s, d) == 1);
+    CHECK(XPluginEnable() == 1);
+    for (int i = 0; i < 900 && g_logAll.find("all weather records handed to X-Plane") == std::string::npos; ++i) { g_cb(1, 1, i, nullptr); std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+    for (int i = 0; i < 100; ++i) { g_cb(1, 1, i, nullptr); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
+    CHECK(g_logAll.find("local weather:") != std::string::npos);
+    int nearN = 0, nearLow = 0, farN = 0, farLow = 0, farRain = 0, farFog = 0, farBkn = 0;
+    const Call* ymia = nullptr;
+    for (const auto& c : g_calls) {
+        if (c.airport) continue;
+        const double dy = wx::distNm(c.lat, c.lon, yLat, yLon);
+        if (dy < 0.3) { ymia = &c; continue; }
+        bool low = false, bkn = false;
+        for (const auto& L : c.info.cloud_layers) {
+            if (L.coverage > 0.05f && L.cloud_type >= 0.5f && L.alt_base < yElev + 305.0) low = true;
+            if (L.coverage > 0.05f && L.alt_base > yElev + 330.0 && L.alt_base < yElev + 650.0) bkn = true;
+        }
+        if (dy > 27.0 && dy < 33.0) { ++nearN; if (low) ++nearLow; }
+        if (dy > 46.0) { ++farN; if (low) ++farLow; if (c.info.precip_rate > 0.01f) ++farRain; if (c.info.visibility < 9000.0f) ++farFog; if (bkn) ++farBkn; }
+    }
+    std::printf("[mildura] records 27-33 nm from YMIA: %d, %d with its low cloud | beyond 46 nm: %d, %d with low cloud, %d with rain, %d under 9 km, %d with BKN013\n",
+                nearN, nearLow, farN, farLow, farRain, farFog, farBkn);
+    CHECK(nearN > 0 && nearLow > 0);                    // close in, partly kept (fading)
+    CHECK(farN > 10 && farLow == 0 && farRain == 0 && farFog == 0);   // far out, gone
+    CHECK(farBkn == farN);                              // BKN013 still everywhere
+    CHECK(ymia != nullptr);
+    if (ymia) {
+        bool low = false;
+        for (const auto& L : ymia->info.cloud_layers) if (L.coverage > 0.2f && L.alt_base < yElev + 305.0) low = true;
+        CHECK(low && ymia->info.precip_rate > 0.3f);    // YMIA's own record keeps its scud and shower
+    }
+    // cloud brightness 150 %: X-Plane's ambient light on clouds scaled from its own values (1.0 and 0.25 here)
+    std::printf("[mildura] cloud lighting while WXPlane runs: ambient_strength %.3f, ambient_minimum %.3f\n", g_ambStrength, g_ambMinimum);
+    CHECK(std::fabs(g_ambStrength - 1.5f) < 1e-4f && std::fabs(g_ambMinimum - 0.375f) < 1e-4f);
+    XPluginDisable();
+    std::printf("[mildura] switched off: ambient_strength %.3f, ambient_minimum %.3f\n", g_ambStrength, g_ambMinimum);
+    CHECK(std::fabs(g_ambStrength - 1.0f) < 1e-6f && std::fabs(g_ambMinimum - 0.25f) < 1e-6f);   // X-Plane's own back
+    XPluginStop();
+    std::printf(g_fail ? "HARNESS_MILDURA FAILED (%d)\n" : "HARNESS_MILDURA OK (%d failures)\n", g_fail);
+    return g_fail ? 1 : 0;
+}
+
 static int runHighField() {
     const char* kCfg = hpath("WXPlane.cfg");
     { FILE* f = std::fopen(kCfg, "w"); std::fputs("config_version = 31\nmanual_refresh_gap_s = 0\nradar = 0\nstartup_delay_s = 0\nstartup_wait_fps = 0\nstartup_staged = 0\nmax_age_hours = 40\nrealistic_turbulence = 0\nuse_atis = 0\n", f); std::fclose(f); }
@@ -1785,6 +1859,7 @@ int main() {
     if (std::getenv("HARNESS_OCEAN")) return runOcean();
     if (std::getenv("HARNESS_SPARSE") || std::getenv("HARNESS_SPARSE_OLD")) return runSparse();
     if (std::getenv("HARNESS_EDGES")) return runEdges();
+    if (std::getenv("HARNESS_MILDURA")) return runMildura();
     if (std::getenv("HARNESS_APPROACH") || std::getenv("HARNESS_APPROACH_OLD") || std::getenv("HARNESS_APPROACH_GRADIENT")) return runApproach();
     if (std::getenv("HARNESS_HIGHFIELD")) return runHighField();
     if (std::getenv("HARNESS_JET")) return runJet();

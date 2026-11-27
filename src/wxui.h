@@ -35,6 +35,7 @@ struct UiData {
     const FetchResult* res = nullptr;   // the weather in use (nullptr or !haveData: nothing yet)
     bool haveData = false;
     const Config* cfg = nullptr;
+    bool cloudLookAvailable = false;   // 5.1.10: X-Plane has the cloud lighting controls the brightness slider moves
     std::vector<ServiceStatus> extraServices;   // the turbulence worker's (pilot reports, GTGN, ECMWF)
     std::time_t now = 0;
     // aircraft
@@ -106,6 +107,8 @@ struct UiActions {
     double maxTurb = 1.0;
     bool wsOddsChanged = false, wsOddsReleased = false;   // the windshear odds slider (Turbulence tab)
     double wsOdds = 1.0;
+    bool cloudBrightChanged = false, cloudBrightReleased = false;   // 5.1.10: the cloud brightness slider (Settings tab)
+    double cloudBright = 1.0;
     bool popOut = false;                // move the window to its own OS window (or back)
     // the settings (the plugin's former menu toggles): flip these
     bool toggleNightDim = false;

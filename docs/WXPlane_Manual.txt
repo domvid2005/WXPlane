@@ -1,5 +1,5 @@
 ================================================================================
-  WXPlane 5.1.9 for X-Plane 12  -  User Manual
+  WXPlane 5.1.10 for X-Plane 12  -  User Manual
 ================================================================================
 
 WXPlane replaces X-Plane 12's weather with live, real-world data: airport
@@ -352,6 +352,13 @@ SETTINGS
                                        pressure is sent so that the reported
                                        QNH sets the altimeter to the field
                                        elevation whatever the temperature
+      local_weather_nm          (15)   an airport's cloud under 1,000 ft and
+                                       its shower rain fade out of the area
+                                       between this distance and 3 times it
+                                       (0 = copied out to the search radius)
+      cloud_brightness          (1.0)  X-Plane's cloud lighting, 0.5 darker to
+                                       2.0 lighter; 1.0 leaves X-Plane's own
+                                       (the slider on the Settings tab)
       pressure_anchor_nm        (30)   around each airport the pressure is
                                        the airport's own, blending into the
                                        smooth average between airports over

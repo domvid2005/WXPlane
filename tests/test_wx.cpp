@@ -114,6 +114,54 @@ int main() {
         close.q.push_back({40.0 + 10.0 / 60.0, -100.0, 1016.0, 0});
         close.finish();
         for (const auto& e : close.q) CHECK(std::fabs(e.r) <= 1.61);
+        {   // 5.1.10 local weather (Mildura, 2026-11-27): "+SHRA SCT004 BKN013", 1200 m, the only airport for 120 nm
+            const double elev = 53.0;
+            auto mkX = [&](float lowModel) {
+                wx::XpWx x;
+                x.clouds[0].type = 1.5f; x.clouds[0].coverage = 0.4f; x.clouds[0].baseM = (float)elev + 122.0f; x.clouds[0].topM = x.clouds[0].baseM + 400.0f;
+                x.clouds[1].type = 1.5f; x.clouds[1].coverage = 0.7f; x.clouds[1].baseM = (float)elev + 396.0f; x.clouds[1].topM = x.clouds[1].baseM + 500.0f;
+                x.precip = 0.7f; x.visM = 1200.0f;
+                if (lowModel >= 0) x.modelProfM = {{110.0f, lowModel}, {760.0f, 0.6f}, {1500.0f, 0.5f}};
+                return x;
+            };
+            wx::Report shra; shra.wxText = "+SHRA";
+            wx::XpWx nearX = mkX(-1), midX = mkX(-1), farX = mkX(-1);
+            wx::fadeLocalWeather(nearX, shra, elev, 12.0, 15.0);
+            wx::fadeLocalWeather(midX, shra, elev, 30.0, 15.0);
+            const wx::LocalFade lf = wx::fadeLocalWeather(farX, shra, elev, 50.0, 15.0);
+            CHECK(nearX.clouds[0].coverage == 0.4f && nearX.precip == 0.7f && nearX.visM == 1200.0f);   // nearX the airport: as reported
+            CHECK(midX.clouds[0].coverage > 0.05f && midX.clouds[0].coverage < 0.4f && midX.precip > 0.0f && midX.precip < 0.7f && midX.visM > 1200.0f && midX.visM < 10000.0f);
+            CHECK(farX.clouds[0].coverage == 0.0f && farX.precip == 0.0f && std::fabs(farX.visM - 10000.0f) < 1.0f && lf.lowLayers == 1 && lf.showers == 1);   // gone
+            CHECK(farX.clouds[1].coverage == 0.7f);   // BKN013 (1,300 ft up) is not low: it stays
+            // the global model has low cloud there: the low layer stays as farX as it does
+            wx::XpWx withModel = mkX(0.9f);
+            wx::fadeLocalWeather(withModel, shra, elev, 50.0, 15.0);
+            CHECK(withModel.clouds[0].coverage == 0.4f);
+            wx::XpWx someModel = mkX(0.2f);
+            wx::fadeLocalWeather(someModel, shra, elev, 50.0, 15.0);
+            CHECK(someModel.clouds[0].coverage > 0.15f && someModel.clouds[0].coverage < 0.3f);   // the model's 20-25 % there
+            // steady rain is not local: rain and visibility stay (the low cloud still fades)
+            wx::Report ra; ra.wxText = "-RA";
+            wx::XpWx steady = mkX(-1);
+            wx::fadeLocalWeather(steady, ra, elev, 50.0, 15.0);
+            CHECK(steady.precip == 0.7f && steady.visM == 1200.0f && steady.clouds[0].coverage == 0.0f);
+            // showers with mist: the rain fades, the visibility stays
+            wx::Report shbr; shbr.wxText = "SHRA BR"; shbr.mist = true;
+            wx::XpWx misty = mkX(-1);
+            wx::fadeLocalWeather(misty, shbr, elev, 50.0, 15.0);
+            CHECK(misty.precip == 0.0f && misty.visM == 1200.0f);
+            // thunderstorm and vicinity showers count as showers
+            wx::Report ts; ts.wxText = "TSRA";
+            wx::XpWx t = mkX(-1); wx::fadeLocalWeather(t, ts, elev, 50.0, 15.0); CHECK(t.precip == 0.0f);
+            wx::Report vc; vc.wxText = "VCSH";
+            wx::XpWx v = mkX(-1); wx::fadeLocalWeather(v, vc, elev, 50.0, 15.0); CHECK(v.precip == 0.0f);
+            // local_weather_nm = 0: nothing fades; cirrus never does
+            wx::XpWx off = mkX(-1);
+            const wx::LocalFade lf0 = wx::fadeLocalWeather(off, shra, elev, 100.0, 0.0);
+            CHECK(off.clouds[0].coverage == 0.4f && off.precip == 0.7f && lf0.lowLayers == 0 && lf0.showers == 0);
+            wx::XpWx ci = mkX(-1); ci.clouds[0].type = 0.0f;
+            wx::fadeLocalWeather(ci, shra, elev, 100.0, 15.0); CHECK(ci.clouds[0].coverage == 0.4f);
+        }
         // edge cases: fewer than 2 stations is no field (the caller then leaves the pressure to each record); anchorNm 0 is the mean alone;
         // anchorNm 200 still the airport's own at the airport and finite everywhere; two stations on the same spot do not divide by zero
         wx::PField one; one.anchorNm = 30; one.q.push_back({62.46, -114.44, 1015.7, 0}); one.finish();
@@ -375,6 +423,14 @@ int main() {
             loadConfig(fn, neg); CHECK(neg.pressureAnchorNm == 0);
             Config w; w.pressureAnchorNm = 45; w.pressureModelCheck = false; w.xpBasePressure = false; saveConfig(fn, w);
             Config back; loadConfig(fn, back); CHECK(back.pressureAnchorNm == 45 && !back.pressureModelCheck && !back.xpBasePressure);
+            // 5.1.10's keys
+            Config d1; CHECK(d1.localWeatherNm == 15 && d1.cloudBrightness == 1.0);
+            f = std::fopen(fn, "w"); std::fputs("config_version = 31\nlocal_weather_nm = 500\ncloud_brightness = 9\n", f); std::fclose(f);
+            Config hi; loadConfig(fn, hi); CHECK(hi.localWeatherNm == 60 && hi.cloudBrightness == 2.0);
+            f = std::fopen(fn, "w"); std::fputs("config_version = 31\nlocal_weather_nm = 0\ncloud_brightness = 0.1\n", f); std::fclose(f);
+            Config lo; loadConfig(fn, lo); CHECK(lo.localWeatherNm == 0 && lo.cloudBrightness == 0.5);
+            Config w2; w2.localWeatherNm = 20; w2.cloudBrightness = 1.35; saveConfig(fn, w2);
+            Config back2; loadConfig(fn, back2); CHECK(back2.localWeatherNm == 20 && std::fabs(back2.cloudBrightness - 1.35) < 1e-9);
         }
         { Config r26; FILE* f = std::fopen(fn, "w"); std::fputs("config_version = 26\nregion_winds = 0\n", f); std::fclose(f); loadConfig(fn, r26); CHECK(!r26.regionWinds); }
         CHECK(v6.lowCloudType == 2.0 && v6.stationRadiusFactor == 0.49 && v6.fillRadiusFactor == 1.0 && v6.radarMinutes == 5 && v6.searchNm == 80);   // stale cloud settings from earlier builds reset once

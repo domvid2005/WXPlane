@@ -1,5 +1,9 @@
 # WXPlane changelog
 
+## 5.1.10
+- Low scud and showers stay at their airport: where one airport covered a large area (Mildura, Australia), its scattered cloud 400 ft up, its heavy shower and its 1200 m visibility were copied into the whole area out to 120 nm, and the low cloud showed as ribbons along the ground. Cloud under 1,000 ft and shower rain with its visibility now fade out between 15 and 45 nm from the airport; a low overcast stays where the global model has low cloud there too, and steady rain, mist, haze and fog still spread as before (local_weather_nm; 0 brings back 5.1.9)
+- Cloud brightness: a slider on the Settings tab makes X-Plane's clouds darker or lighter (50-200 %; 100 % is X-Plane's own look). It changes X-Plane's ambient light on clouds, and X-Plane's own values are put back at 100 % and when WXPlane is switched off (cloud_brightness)
+
 ## 5.1.9
 - Steady pressure on the approach to an airport far from others: the pressure between airports was a smooth average that gave airports 100 nm away a large share, so near an airport with no close neighbours it could be several hPa off the airport's own. On an approach to Yellowknife X-Plane's altimeter setting read 30.14 inHg at 17 nm and came down to the METAR's 29.92 only inside 12 nm, and it moved up and down between updates. The pressure around each airport is now its own and blends into the average over about 30 nm, with no step at the edge of the airport's circle (pressure_anchor_nm; 0 brings back 5.1.8)
 - A wrong altimeter setting is caught where airports are few: a station far from the others was only left out when 3 airports lay within 100 nm, which northern Canada, Alaska and islands often do not have. There it is now checked against the global model's sea-level pressure (pressure_model_check)
