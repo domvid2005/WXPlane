@@ -16,6 +16,7 @@ Free. No accounts and no API keys. Windows, macOS and Linux.
 
 ## New in 5.1.10
 
+- **No more bands of fog on the ground:** a visibility self-check could cut the visibility to a fifth for a whole flight, which X-Plane drew as white bands of fog lying on the ground. It is now off by default and much more careful when turned on.
 - **Low scud and showers stay at their airport:** where one airport covers a large area, its low cloud and showers no longer spread across the whole region (no more ribbons of cloud along the ground).
 - **Cloud brightness slider:** make X-Plane's clouds darker or lighter on the Settings tab.
 

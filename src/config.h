@@ -3,7 +3,7 @@
 
 namespace wx {
 
-constexpr int kConfigVersion = 31;   // bumped when defaults change; older config files get the new start-up defaults once
+constexpr int kConfigVersion = 32;   // bumped when defaults change; older config files get the new start-up defaults once
 
 struct Config {
     bool enabled = true;          // master switch (also in the plugin menu)
@@ -64,7 +64,7 @@ struct Config {
     double bumpHeightM = 550;     // how far a bump can stand above the deck top (m)
     double bumpRadiusFactor = 0.26; // record radius = this x the station record radius
     double visScale = 1.0;        // factor on reported visibility below 10 SM before it goes to X-Plane (1 = exactly the METAR/ATIS value)
-    bool visAutocal = true;       // compare what X-Plane reports with the METAR/ATIS and correct our input
+    bool visAutocal = false;      // compare what X-Plane reports with the METAR/ATIS and correct our input (5.1.10: off by default, see config v32)
     int visCheckS = 100;          // seconds after an update to run that comparison
     // Radar storms (NOAA MRMS mosaic, optional global fallback)
     bool radar = true;            // turn radar echoes into storm cells

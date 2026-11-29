@@ -352,6 +352,9 @@ SETTINGS
                                        pressure is sent so that the reported
                                        QNH sets the altimeter to the field
                                        elevation whatever the temperature
+      vis_autocal               (0)    compare the visibility X-Plane shows at
+                                       the airport with the report and correct
+                                       it (off by default since 5.1.10)
       local_weather_nm          (15)   an airport's cloud under 1,000 ft and
                                        its shower rain fade out of the area
                                        between this distance and 3 times it

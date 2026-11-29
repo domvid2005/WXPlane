@@ -3630,18 +3630,30 @@ void visibilityCheck() {
     // X-Plane fades new weather in over minutes (longer while it is busy loading), so right after an update the read-back
     // still shows the OLD weather. Calibrating against it drives our visibility far too low. Wait until the value has
     // stopped moving (under 4% change between two checks a minute apart) before trusting it.
+    // 5.1.10: a steady reading is not enough. Before WXPlane's weather has arrived X-Plane holds still at its own visibility (Omaha,
+    // 2026-11-28: 64.4 km, then 63.0 km a minute later, X-Plane's own 40 sm, with 2 % of the 97 % overcast in); "correcting" against
+    // that cut every visibility to a fifth, and X-Plane drew the 1.6 km it was then sent as bands of fog on the ground. So it also waits
+    // until X-Plane has WXPlane's clouds at the airport (at least half the coverage sent) and is no longer at its own base visibility.
     {
         const float v = info.visibility;
         const bool stable = g_prevReadVis > 0 && std::fabs(v - g_prevReadVis) <= 0.04f * v;
         g_prevReadVis = v;
-        if (!stable) {
+        float sentCov = 0.0f, readCov = 0.0f;
+        for (int i = 0; i < XPLM_NUM_CLOUD_LAYERS; ++i) { sentCov = std::max(sentCov, x.clouds[i].coverage); readCov = std::max(readCov, info.cloud_layers[i].coverage); }
+        const bool cloudsIn = sentCov < 0.3f || readCov >= 0.5f * sentCov;
+        static XPLMDataRef drBaseVis = XPLMFindDataRef("sim/weather/region/visibility_reported_sm");
+        const float baseVisM = drBaseVis ? XPLMGetDataf(drBaseVis) * 1609.344f : 0.0f;
+        const bool atBase = baseVisM > 100.0f && std::fabs(v - baseVisM) <= 0.05f * baseVisM && std::fabs(x.visM - baseVisM) > 0.10f * baseVisM;
+        if (!stable || !cloudsIn || atBase) {
             if (g_checkTries < 6) {
                 ++g_checkTries;
                 g_checkPending = true;
                 g_checkAt = Clock::now() + std::chrono::seconds(std::min(60, std::max(1, g_cfg.visCheckS)));
-                logf("visibility check: X-Plane's value is still changing (%.0f m), checking again in 60 s", v);
+                if (!stable) logf("visibility check: X-Plane's value is still changing (%.0f m), checking again in 60 s", v);
+                else if (!cloudsIn) logf("visibility check: WXPlane's weather is not in at %s yet (X-Plane has %.0f %% cloud there, WXPlane sent %.0f %%), checking again in 60 s", best->icao.c_str(), readCov * 100.0f, sentCov * 100.0f);
+                else logf("visibility check: X-Plane still shows its own visibility there (%.0f m), checking again in 60 s", v);
             } else {
-                logf("visibility check: X-Plane's value never settled, leaving visibility as sent");
+                logf("visibility check: X-Plane's value never settled on WXPlane's weather, leaving visibility as sent");
             }
             return;
         }
@@ -3660,7 +3672,8 @@ void visibilityCheck() {
     double ratio = x.visM / info.visibility;
     if (std::fabs(ratio - 1.0) <= 0.25) return;
     g_visBeforeCorr = info.visibility;
-    g_visK = (float)std::min(1.5, std::max(0.2, g_visK * std::pow(ratio, 0.8)));
+    // 5.1.10: at most halved or doubled per pass (it went straight from 1.00 to 0.20 on one bad reading)
+    g_visK = (float)std::min(1.5, std::max(0.2, std::min(g_visK * 2.0, std::max(g_visK * 0.5, g_visK * std::pow(ratio, 0.8)))));
     ++g_calIter;
     logf("visibility off by %.0f%%: correction now %.2f, re-applying (pass %d/2)", (ratio - 1.0) * 100.0, g_visK, g_calIter);
     wx::FetchResult copy = g_lastRes;

@@ -164,7 +164,19 @@ void XPLMGetNavAidInfo(XPLMNavRef, XPLMNavType*, float* la, float* lo, float*, i
 }
 static float g_lastSentVis = 0;
 static XPLMWeatherInfo_t g_lastSentInfo;
-int XPLMGetWeatherAtLocation(double, double, double, XPLMWeatherInfo_t* o) { for (int i = 0; i < XPLM_NUM_CLOUD_LAYERS; ++i) o->cloud_layers[i] = g_lastSentInfo.cloud_layers[i]; o->visibility = g_lastSentVis * 2.5f; return 1; }
+// HARNESS_VISCAL (5.1.10): for g_visNotIn seconds after the first read X-Plane shows itself before WXPlane's weather is in (its own 40 sm,
+// no cloud), then exactly what was sent
+static int g_visNotIn = -1, g_visReads = 0;
+int XPLMGetWeatherAtLocation(double, double, double, XPLMWeatherInfo_t* o) {
+    if (g_visNotIn >= 0) {
+        static std::chrono::steady_clock::time_point first;
+        if (g_visReads++ == 0) first = std::chrono::steady_clock::now();
+        if (std::chrono::steady_clock::now() - first < std::chrono::seconds(g_visNotIn)) { for (int i = 0; i < XPLM_NUM_CLOUD_LAYERS; ++i) o->cloud_layers[i] = XPLMWeatherInfoClouds_t{}; o->visibility = 64374.0f; return 1; }
+        for (int i = 0; i < XPLM_NUM_CLOUD_LAYERS; ++i) o->cloud_layers[i] = g_lastSentInfo.cloud_layers[i];
+        o->visibility = g_lastSentVis; return 1;
+    }
+    for (int i = 0; i < XPLM_NUM_CLOUD_LAYERS; ++i) o->cloud_layers[i] = g_lastSentInfo.cloud_layers[i]; o->visibility = g_lastSentVis * 2.5f; return 1;
+}
 // The records X-Plane holds now (location records only), as a full update replaces them and erases remove them: HARNESS_APPROACH reads the
 // pressure at the aircraft from them the way X-Plane blends them, with its base weather showing through where they cover less than all
 static std::map<std::string, Call> g_active, g_batchSet;
@@ -1532,6 +1544,29 @@ static int runMildura() {
     return g_fail ? 1 : 0;
 }
 
+// HARNESS_VISCAL (5.1.10, Omaha 2026-11-28): with the visibility self-check on, X-Plane first holds still at its own 40 sm with none of
+// WXPlane's cloud in (as it did for 85 s there), then shows what was sent. The check must wait for the weather, and correct nothing.
+static int runViscal() {
+    const char* kCfg = hpath("WXPlane.cfg");
+    { FILE* f = std::fopen(kCfg, "w"); std::fputs("config_version = 32\nmanual_refresh_gap_s = 0\ntop_bumps = 0\nvis_scale = 1\nvis_autocal = 1\nvis_check_s = 1\nmax_age_hours = 40\nradar = 0\nstartup_delay_s = 0\nfill_gaps = 0\nstartup_wait_fps = 0\nstartup_staged = 0\nrealistic_turbulence = 0\n", f); std::fclose(f); }
+    g_visNotIn = 4;
+    g_baseVis = 40.0f;   // X-Plane's own visibility: 40 sm (64374 m)
+    g_loadingFlag = 0;
+    g_lat = 37.66; g_lon = -97.43; g_elev = 410; g_agl = 0;   // on the ground at KICT
+    char n[256], s[256], d[256];
+    CHECK(XPluginStart(n, s, d) == 1);
+    CHECK(XPluginEnable() == 1);
+    for (int i = 0; i < 1200; ++i) { g_cb(1, 1, i, nullptr); std::this_thread::sleep_for(std::chrono::milliseconds(10)); }   // 12 s: 4 s not in, then in
+    std::printf("[viscal] %d read-backs; last sent at KICT %.0f m (report 402 m)\n", g_visReads, g_lastSentVis);
+    CHECK(g_visReads > g_visNotIn);
+    CHECK(g_logAll.find("is not in at KICT yet") != std::string::npos || g_logAll.find("still shows its own visibility") != std::string::npos);
+    CHECK(g_logAll.find("visibility off by") == std::string::npos);   // nothing "corrected"
+    CHECK(g_lastSentVis > 390 && g_lastSentVis < 420);
+    XPluginDisable(); XPluginStop();
+    std::printf(g_fail ? "HARNESS_VISCAL FAILED (%d)\n" : "HARNESS_VISCAL OK (%d failures)\n", g_fail);
+    return g_fail ? 1 : 0;
+}
+
 static int runHighField() {
     const char* kCfg = hpath("WXPlane.cfg");
     { FILE* f = std::fopen(kCfg, "w"); std::fputs("config_version = 31\nmanual_refresh_gap_s = 0\nradar = 0\nstartup_delay_s = 0\nstartup_wait_fps = 0\nstartup_staged = 0\nmax_age_hours = 40\nrealistic_turbulence = 0\nuse_atis = 0\n", f); std::fclose(f); }
@@ -1860,6 +1895,7 @@ int main() {
     if (std::getenv("HARNESS_SPARSE") || std::getenv("HARNESS_SPARSE_OLD")) return runSparse();
     if (std::getenv("HARNESS_EDGES")) return runEdges();
     if (std::getenv("HARNESS_MILDURA")) return runMildura();
+    if (std::getenv("HARNESS_VISCAL")) return runViscal();
     if (std::getenv("HARNESS_APPROACH") || std::getenv("HARNESS_APPROACH_OLD") || std::getenv("HARNESS_APPROACH_GRADIENT")) return runApproach();
     if (std::getenv("HARNESS_HIGHFIELD")) return runHighField();
     if (std::getenv("HARNESS_JET")) return runJet();
@@ -1867,7 +1903,7 @@ int main() {
     if (std::getenv("HARNESS_SQUARES") || std::getenv("HARNESS_SQUARES_OFF") || std::getenv("HARNESS_SQUARES_EDGE") || std::getenv("HARNESS_TOWERS") || std::getenv("HARNESS_FRONT")) return runSquares();
     if (std::getenv("HARNESS_OPERA")) return runOpera();
     if (std::getenv("HARNESS_RAMP")) { std::string base = WX_HARNESS_DATA "/"; g_mrmsRefl = readFile((base + "mrms_refl.grib2.gz").c_str()); g_mrmsTop = readFile((base + "mrms_top.grib2.gz").c_str()); g_tilePng = readFile((base + "tile.png").c_str()); return runRamp(); }
-    { FILE* f = std::fopen(hpath("WXPlane.cfg"), "w"); std::fputs("config_version = 22\nmanual_refresh_gap_s = 0\ntop_bumps = 0\nvis_scale = 1\nvis_autocal = 1\nvis_check_s = 1\nmax_age_hours = 40\nradar = 0\nstartup_delay_s = 0\nfill_gaps = 0\nstartup_wait_fps = 0\nstartup_staged = 0\nstartup_wait_scenery = 1\nstorm_level_delay_s = 1\ntransition_s = 0\nupdate_transition_s = 0\napply_per_tick = 4\nrealistic_turbulence = 0\n", f); if (std::getenv("WX_SMOOTH0")) std::fputs("cloud_smooth_nm = 0\n", f); std::fclose(f); }
+    { FILE* f = std::fopen(hpath("WXPlane.cfg"), "w"); std::fputs("config_version = 32\nmanual_refresh_gap_s = 0\ntop_bumps = 0\nvis_scale = 1\nvis_autocal = 1\nvis_check_s = 1\nmax_age_hours = 40\nradar = 0\nstartup_delay_s = 0\nfill_gaps = 0\nstartup_wait_fps = 0\nstartup_staged = 0\nstartup_wait_scenery = 1\nstorm_level_delay_s = 1\ntransition_s = 0\nupdate_transition_s = 0\napply_per_tick = 4\nrealistic_turbulence = 0\n", f); if (std::getenv("WX_SMOOTH0")) std::fputs("cloud_smooth_nm = 0\n", f); std::fclose(f); }
     const char* kScratch = WX_HARNESS_DATA "/";
     g_mrmsRefl = readFile((std::string(kScratch) + "mrms_refl.grib2.gz").c_str());
     g_mrmsTop = readFile((std::string(kScratch) + "mrms_top.grib2.gz").c_str());

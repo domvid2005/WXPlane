@@ -173,6 +173,8 @@ bool loadConfig(const std::string& path, Config& c) {
         else if (k == "update_transition_s") c.updateTransitionS = (int)(d < 0 ? 0 : (d > 600 ? 600 : d));
         else if (k == "startup_delay_s") c.startupDelayS = (int)(d < 0 ? 0 : (d > 300 ? 300 : d));
     }
+    if (version < 32) c.visAutocal = false;   // v32: the visibility self-check off (it read X-Plane's own 40 sm before WXPlane's weather was in, cut every
+                                              // visibility to a fifth and X-Plane drew bands of fog on the ground; X-Plane honours the visibility sent)
     if (version < 26) { Config d; c.regionWinds = d.regionWinds; }
     if (version < 31 && c.radarNaturalMax == 250) { Config d; c.radarNaturalMax = d.radarNaturalMax; }   // v31: 250 left big squares at the far side of widespread storms
     if (version < 30) { c.maxTurbulence = 1.0; if (!sawRealistic) c.realisticTurbulence = true; }   // v30: the storm slider (0-200 %) became Max turbulence (0-1)

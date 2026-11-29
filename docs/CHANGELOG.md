@@ -1,6 +1,7 @@
 # WXPlane changelog
 
 ## 5.1.10
+- No more bands of fog on the ground: WXPlane's visibility self-check could run before its weather had arrived, read X-Plane's own 40 miles at the airport, and cut every visibility it sent to a fifth for the rest of the flight (Omaha: 5 miles reported, 1 mile sent). X-Plane drew those as hard-edged white bands of fog lying on the ground. The check is now off by default, as X-Plane follows the visibility it is sent; turned on (vis_autocal = 1), it waits until X-Plane has WXPlane's clouds at the airport and is off its own visibility, and changes the visibility at most by half or double per pass
 - Low scud and showers stay at their airport: where one airport covered a large area (Mildura, Australia), its scattered cloud 400 ft up, its heavy shower and its 1200 m visibility were copied into the whole area out to 120 nm, and the low cloud showed as ribbons along the ground. Cloud under 1,000 ft and shower rain with its visibility now fade out between 15 and 45 nm from the airport; a low overcast stays where the global model has low cloud there too, and steady rain, mist, haze and fog still spread as before (local_weather_nm; 0 brings back 5.1.9)
 - Cloud brightness: a slider on the Settings tab makes X-Plane's clouds darker or lighter (50-200 %; 100 % is X-Plane's own look). It changes X-Plane's ambient light on clouds, and X-Plane's own values are put back at 100 % and when WXPlane is switched off (cloud_brightness)
 

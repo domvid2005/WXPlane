@@ -408,7 +408,14 @@ int main() {
         const char* fn = "wxplane_cfg_test.cfg";
         { FILE* f = std::fopen(fn, "w"); std::fputs("update_minutes = 5\nstartup_delay_s = 15\nstartup_staged = 1\nvis_autocal = 1\ntransition_s = 90\napply_per_tick = 4\nsearch_nm = 90\n", f); std::fclose(f); }
         Config old; loadConfig(fn, old);
-        CHECK(old.updateMinutes == 5 && old.startupDelayS == 0 && !old.startupStaged && old.visAutocal && old.transitionS == 0 && old.applyPerTick == 500 && old.searchNm == 90);
+        CHECK(old.updateMinutes == 5 && old.startupDelayS == 0 && !old.startupStaged && !old.visAutocal && old.transitionS == 0 && old.applyPerTick == 500 && old.searchNm == 90);
+        // v32 (5.1.10): the visibility self-check is off by default, and older files (which all saved vis_autocal = 1) take that once;
+        // a v32 file keeps what it says
+        { FILE* f = std::fopen(fn, "w"); std::fputs("config_version = 31\nvis_autocal = 1\n", f); std::fclose(f); }
+        Config v31; loadConfig(fn, v31); CHECK(!v31.visAutocal);
+        { FILE* f = std::fopen(fn, "w"); std::fputs("config_version = 32\nvis_autocal = 1\n", f); std::fclose(f); }
+        Config v32; loadConfig(fn, v32); CHECK(v32.visAutocal);
+        { Config d32; CHECK(!d32.visAutocal); }
         { FILE* f = std::fopen(fn, "w"); std::fputs("config_version = 22\nupdate_minutes = 10\nstartup_staged = 1\nlow_cloud_type = 2\nstation_radius_factor = 0.65\n", f); std::fclose(f); }
         Config cur; loadConfig(fn, cur);
         CHECK(cur.updateMinutes == 10 && cur.startupStaged && cur.lowCloudType == 2.0 && cur.stationRadiusFactor == 0.65);   // current files keep their values
