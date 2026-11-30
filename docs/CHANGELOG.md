@@ -1,5 +1,8 @@
 # WXPlane changelog
 
+## 5.1.12
+- Typing on XPTablet: WXPlane's airport search can now be typed in while WXPlane is shown on the XPTablet cockpit tablet. The tablet's keyboard opens under WXPlane's screen (or the computer's keys are passed on, with XPTablet's physical keyboard set), and WXPlane keeps its full layout above it. Needs XPTablet 1.1.7 or later; with an older XPTablet, nothing changes
+
 ## 5.1.11
 - High cloud over airports that cannot see it: automatic stations report nothing above 12,000 ft, so where a staffed airport reported a high deck, the automatic airports next to it had none and the high cloud ended along straight edges around them. A high deck reported by an airport that can see that high now goes on over the airports around it that cannot, fading out over about 100 nm. An airport whose observer reported a clear sky (SKC) keeps it, and nothing is added where a record already has cloud at that height (high_cloud_spread_nm; 0 brings back 5.1.10)
 - Softer edges between rain and the dry areas around it: the dry squares of the radar's natural picture could be 24 nm wide, and their cloud stopped along a straight line. Dry squares wider than 12 nm are now split into smaller ones, each from its own nearest airport, and the low scud and shower fade-out of 5.1.10 applies to them too (natural_dry_max_nm, natural_dry_overlap)

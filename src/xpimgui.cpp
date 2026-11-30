@@ -116,6 +116,7 @@ ImGuiContext* g_ctx = nullptr;
 ImGuiContext* g_ctxEmbed = nullptr;   // the contents on another plugin's screen: its own context (own size and pointer), the same fonts
 int g_embedFrame = -1;                // the sim frame the embedded picture was last built in
 bool g_embedDown = false;
+bool g_embedWantsText = false;        // a text field of the embedded screen has the keyboard (told to the caller)
 std::chrono::steady_clock::time_point g_embedAt{};   // when it was last asked for
 BuildFn g_build = nullptr;
 UiFonts g_fonts;
@@ -502,13 +503,13 @@ std::vector<EmbedBatch> g_embedBatches;   // the embedded picture: plain triangl
 
 // The draw lists as triangles that need no scissor test. The surface may be an aircraft's panel texture, where a scissor box in
 // screen pixels means nothing, so every triangle is cut to its command's clip rectangle here instead.
-void clipDrawData(const ImDrawData* dd, std::vector<EmbedBatch>& out) {
+void clipDrawData(const ImDrawData* dd, std::vector<EmbedBatch>& out, float maxY = 1e30f) {
     out.clear();
     for (int n = 0; n < dd->CmdListsCount; ++n) {
         const ImDrawList* cl = dd->CmdLists[n];
         for (const ImDrawCmd& cmd : cl->CmdBuffer) {
             if (cmd.UserCallback) continue;
-            const float x0 = cmd.ClipRect.x, y0 = cmd.ClipRect.y, x1 = cmd.ClipRect.z, y1 = cmd.ClipRect.w;
+            const float x0 = cmd.ClipRect.x, y0 = cmd.ClipRect.y, x1 = cmd.ClipRect.z, y1 = std::min(cmd.ClipRect.w, maxY);   // (maxY: under the caller's keys)
             if (x1 <= x0 || y1 <= y0) continue;
             const int tex = (int)(intptr_t)cmd.GetTexID();
             if (out.empty() || out.back().tex != tex) { out.emplace_back(); out.back().tex = tex; }
@@ -538,8 +539,10 @@ void clipDrawData(const ImDrawData* dd, std::vector<EmbedBatch>& out) {
 } // namespace
 
 void drawEmbedded(BuildFn build, WxEmbedRequest& rq) {
-    if (rq.structSize < (int)sizeof(WxEmbedRequest) || rq.version < 1 || rq.widthPx < 50 || rq.heightPx < 50 || !build || !loadGl()) return;
+    if (rq.structSize < WX_EMBED_V1_SIZE || rq.version < 1 || rq.widthPx < 50 || rq.heightPx < 50 || !build || !loadGl()) return;
     rq.handled = 1;
+    const bool v2 = rq.version >= 2 && rq.structSize >= (int)sizeof(WxEmbedRequest);   // (keys, and the part shown)
+    const float visH = v2 && rq.visibleHeightPx > 0 ? std::min(rq.visibleHeightPx, rq.heightPx) : rq.heightPx;
     g_embedAt = std::chrono::steady_clock::now();
     ensureWindowContext();
     ImGuiContext* prev = ImGui::GetCurrentContext();
@@ -567,17 +570,37 @@ void drawEmbedded(BuildFn build, WxEmbedRequest& rq) {
         io.FontGlobalScale = 1.0f / std::max(1.0f, g_fontScale);
         io.DisplaySize = ImVec2(W, H);
         io.DeltaTime = 1.0f / 60.0f;
-        const bool over = rq.mouseX >= 0 && rq.mouseY >= 0 && rq.mouseX <= rq.widthPx && rq.mouseY <= rq.heightPx;
+        const bool over = rq.mouseX >= 0 && rq.mouseY >= 0 && rq.mouseX <= rq.widthPx && rq.mouseY <= visH;
         if (over || g_embedDown) io.AddMousePosEvent(rq.mouseX / s, rq.mouseY / s); else io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
         const bool down = rq.mouseDown != 0 && (over || g_embedDown);
         if (down != g_embedDown) { io.AddMouseButtonEvent(0, down); g_embedDown = down; }
         if (rq.wheel != 0 && over) io.AddMouseWheelEvent(0.0f, rq.wheel);
+        // the keys typed on the caller's screen (its on-screen keyboard, or the computer's keys it passes on), once a frame
+        if (v2) for (int i = 0; i < rq.keyCount && i < 32; ++i) {
+            const unsigned int c = rq.keys[i];
+            ImGuiKey k = ImGuiKey_None;
+            switch (c) {
+                case WXK_BACKSPACE: k = ImGuiKey_Backspace; break;
+                case WXK_TAB: k = ImGuiKey_Tab; break;
+                case WXK_ENTER: k = ImGuiKey_Enter; break;
+                case WXK_ESCAPE: k = ImGuiKey_Escape; break;
+                case WXK_DELETE: k = ImGuiKey_Delete; break;
+                case WXK_LEFT: k = ImGuiKey_LeftArrow; break;
+                case WXK_RIGHT: k = ImGuiKey_RightArrow; break;
+                case WXK_HOME: k = ImGuiKey_Home; break;
+                case WXK_END: k = ImGuiKey_End; break;
+                default: break;
+            }
+            if (k != ImGuiKey_None) { io.AddKeyEvent(k, true); io.AddKeyEvent(k, false); }
+            else if (c >= 32) io.AddInputCharacter(c);
+        }
         ImGui::NewFrame();
         uiSetEmbedded(true);
         build(g_fonts, W, H, false);
         uiSetEmbedded(false);
         ImGui::Render();
-        clipDrawData(ImGui::GetDrawData(), g_embedBatches);
+        g_embedWantsText = io.WantTextInput;
+        clipDrawData(ImGui::GetDrawData(), g_embedBatches, visH / s);
         const float k = std::max(0.0f, std::min(1.0f, rq.brightness));
         if (k < 0.999f) {
             const unsigned m = (unsigned)(k * 256.0f + 0.5f);
@@ -589,6 +612,7 @@ void drawEmbedded(BuildFn build, WxEmbedRequest& rq) {
                 }
         }
     }
+    if (v2) rq.wantsText = g_embedWantsText ? 1 : 0;
     // draw: the caller's matrix has the area's top-left corner at the origin, y down, one unit per pixel
     XPLMSetGraphicsState(0, 1, 0, 0, 1, 0, 0);
     gl.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
