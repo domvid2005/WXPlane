@@ -3616,26 +3616,26 @@ void tabSettings(const UiData& d, const UiFonts& f, UiActions& act) {
     ImGui::SameLine(0, 12);
     if (panelBegin("settings2", ImVec2(0, H), nf)) {
         sectionTitle(f, "Clouds");
-        {   // 5.1.10: X-Plane's cloud lighting, darker or lighter (100 % = X-Plane's own); the knob glides, the value applies as it moves and
-            // is saved when let go
-            static float shown = -1, target = -1;
+        {   // X-Plane's cloud lighting, 0 % (X-Plane's own) to 100 % (whitest). 5.1.11: no darker than X-Plane's own; 50 % is 5.1.10's 200 %
+            // (cloud_brightness 2.0) and 100 % is 3.0. The knob glides, the value applies as it moves and is saved when let go.
+            static float shown = -1, target = -1;   // 0..1 on the slider
             static bool held = false;
-            const float cfgV = d.cfg ? (float)d.cfg->cloudBrightness : 1.0f;
-            if (shown < 0 || (!held && std::fabs(target - shown) < 1e-4f && std::fabs(cfgV - target) > 0.005f)) shown = target = cfgV;
+            const float cfgV = d.cfg ? (float)((d.cfg->cloudBrightness - 1.0) / 2.0) : 0.0f;
+            if (shown < 0 || (!held && std::fabs(target - shown) < 1e-4f && std::fabs(cfgV - target) > 0.0025f)) shown = target = cfgV;
             const bool na = !d.cloudLookAvailable;
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("Cloud brightness");
+            ImGui::TextUnformatted("Cloud whiteness");
             ImGui::SameLine(130);
             const float before = shown;
             bool released = false;
             const float w = ImGui::GetContentRegionAvail().x - 56;
-            held = smoothSlider("##cloudbright", shown, target, 0.5f, 2.0f, ImVec2(w, ImGui::GetFrameHeight()), false, "", released, na, 0.25f, 0.04f);
+            held = smoothSlider("##cloudbright", shown, target, 0.0f, 1.0f, ImVec2(w, ImGui::GetFrameHeight()), false, "", released, na, 0.25f, 0.03f);
             ImGui::SameLine(0, 8);
             ImGui::AlignTextToFramePadding();
             ImGui::Text("%.0f %%", shown * 100.0f);
-            if (!na && std::fabs(shown - before) > 1e-5f) { act.cloudBrightChanged = true; act.cloudBright = shown; }
-            if (!na && released) { act.cloudBrightReleased = true; act.cloudBright = target; }
-            mutedWrapped(na ? "Not available in this X-Plane version." : "100 % is X-Plane's own look. Lower darkens the shaded sides and bases of the clouds, higher lightens them.");
+            if (!na && std::fabs(shown - before) > 1e-5f) { act.cloudBrightChanged = true; act.cloudBright = 1.0 + 2.0 * shown; }
+            if (!na && released) { act.cloudBrightReleased = true; act.cloudBright = 1.0 + 2.0 * target; }
+            mutedWrapped(na ? "Not available in this X-Plane version." : "0 % is X-Plane's own look. Higher lightens the shaded sides and bases of the clouds.");
         }
         ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
         sectionTitle(f, "Map & radar");

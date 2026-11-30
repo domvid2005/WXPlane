@@ -433,9 +433,9 @@ int main() {
             // 5.1.10's keys
             Config d1; CHECK(d1.localWeatherNm == 15 && d1.cloudBrightness == 1.0);
             f = std::fopen(fn, "w"); std::fputs("config_version = 31\nlocal_weather_nm = 500\ncloud_brightness = 9\n", f); std::fclose(f);
-            Config hi; loadConfig(fn, hi); CHECK(hi.localWeatherNm == 60 && hi.cloudBrightness == 2.0);
+            Config hi; loadConfig(fn, hi); CHECK(hi.localWeatherNm == 60 && hi.cloudBrightness == 3.0);   // 5.1.11: 1.0-3.0 (0-100 % on the slider)
             f = std::fopen(fn, "w"); std::fputs("config_version = 31\nlocal_weather_nm = 0\ncloud_brightness = 0.1\n", f); std::fclose(f);
-            Config lo; loadConfig(fn, lo); CHECK(lo.localWeatherNm == 0 && lo.cloudBrightness == 0.5);
+            Config lo; loadConfig(fn, lo); CHECK(lo.localWeatherNm == 0 && lo.cloudBrightness == 1.0);   // no darker than X-Plane's own
             Config w2; w2.localWeatherNm = 20; w2.cloudBrightness = 1.35; saveConfig(fn, w2);
             Config back2; loadConfig(fn, back2); CHECK(back2.localWeatherNm == 20 && std::fabs(back2.cloudBrightness - 1.35) < 1e-9);
         }

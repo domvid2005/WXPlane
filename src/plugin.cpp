@@ -589,6 +589,102 @@ double noise2(double X, double Y, double scale, int salt) {
     return 0.67 * one(scale, salt) + 0.33 * one(scale * 0.45, salt + 5);
 }
 
+// 5.1.11 (high_cloud_spread_nm): an airport whose report has nothing at 12,000 ft or more above it (and no observer's SKC) cannot see that
+// high: automatic stations, and many staffed ones, report no cloud up there. Every record next to such an airport took its sky as clear
+// up there, so a high deck one airport reports ended on the straight line where that airport stopped being the nearest one (Fort
+// Lauderdale, 2026-11-30: KFLL's SCT160 BKN210 against nothing at the airports around, the global model 0 % at those heights). Such
+// records take the high layers of the airports that do report them, full within 40 % of high_cloud_spread_nm and fading to nothing at it,
+// in a free slot and only where they have nothing at that height. Rain records keep their slots for the storm. Returns how many took one.
+int spreadHighDecks(std::vector<Todo>& todo, const std::vector<wx::Station>& stations) {
+    const double R = g_cfg.highCloudSpreadNm;
+    if (!(R > 0) || stations.empty()) return 0;
+    const float kHighM = 12000.0f * 0.3048f;
+    std::set<std::string> sees;
+    for (const auto& st : stations) {
+        bool high = st.report.skyClearAll;
+        for (const auto& g : st.report.clouds) if (g.baseFtAgl >= 12000) high = true;
+        if (high) sees.insert(st.icao);
+    }
+    struct Src { double lat, lon; XPLMWeatherInfoClouds_t c; };
+    std::vector<Src> src;
+    for (const auto& t : todo)
+        if (!t.rec.icao.empty() && t.key == t.rec.icao && sees.count(t.rec.icao))
+            for (int k = 0; k < XPLM_NUM_CLOUD_LAYERS; ++k) {
+                const auto& L = t.rec.info.cloud_layers[k];
+                if (L.coverage > 0.05f && L.alt_top > L.alt_base && L.alt_base >= (float)t.rec.elev + kHighM) src.push_back({t.rec.lat, t.rec.lon, L});
+            }
+    if (src.empty()) return 0;
+    int added = 0;
+    for (auto& t : todo) {
+        if (!t.rec.bumpOf.empty() || !t.rec.holdOf.empty()) continue;
+        if (t.key.compare(0, 6, "radar:") == 0 && t.rec.info.precip_rate > 0.0f) continue;
+        const wx::Station* nearest = nullptr;
+        double nd = 1e9;
+        for (const auto& st : stations) { const double d = wx::distNm(t.rec.lat, t.rec.lon, st.lat, st.lon); if (d < nd) { nd = d; nearest = &st; } }
+        if (!nearest || sees.count(nearest->icao)) continue;   // its airport reports the high sky itself
+        // the strongest source here, then all sources of that deck (bases within 1,500 m), weighted by how much of each is left here
+        double bestV = 0;
+        const Src* best = nullptr;
+        auto fadeAt = [&](double d) {
+            if (d >= R) return 0.0;
+            const double u = std::max(0.0, (d - 0.4 * R) / (0.6 * R));
+            return 1.0 - u * u * (3.0 - 2.0 * u);
+        };
+        for (const auto& sc : src) {
+            const double v = fadeAt(wx::distNm(t.rec.lat, t.rec.lon, sc.lat, sc.lon)) * sc.c.coverage;
+            if (v > bestV) { bestV = v; best = &sc; }
+        }
+        if (!best || bestV < 0.05) continue;
+        double sw = 0, cov = 0, base = 0, top = 0, type = 0;
+        for (const auto& sc : src) {
+            if (std::fabs(sc.c.alt_base - best->c.alt_base) > 1500.0f) continue;
+            const double f = fadeAt(wx::distNm(t.rec.lat, t.rec.lon, sc.lat, sc.lon));
+            if (f <= 0) continue;
+            sw += f; cov += f * f * sc.c.coverage; base += f * sc.c.alt_base; top += f * sc.c.alt_top; type += f * sc.c.cloud_type;
+        }
+        if (sw <= 0) continue;
+        XPLMWeatherInfoClouds_t L;
+        L.coverage = (float)(cov / sw); L.alt_base = (float)(base / sw); L.alt_top = (float)(top / sw); L.cloud_type = (float)(type / sw);
+        if (L.coverage < 0.05f || L.alt_base < (float)t.rec.elev + kHighM) continue;
+        XPLMWeatherInfoClouds_t* CL = t.rec.info.cloud_layers;
+        bool clash = false;
+        int freeSlot = -1;
+        for (int k = 0; k < XPLM_NUM_CLOUD_LAYERS; ++k) {
+            if (CL[k].coverage > 0.05f && CL[k].alt_top > CL[k].alt_base) {
+                if (CL[k].alt_top > L.alt_base - 300.0f && CL[k].alt_base < L.alt_top + 300.0f) clash = true;   // it has cloud up there already
+            } else if (freeSlot < 0) freeSlot = k;
+        }
+        if (clash || freeSlot < 0) continue;
+        CL[freeSlot] = L;
+        t.rec.info.max_altitude_msl_ft = std::max(t.rec.info.max_altitude_msl_ft, L.alt_top / 0.3048f);
+        ++added;
+    }
+    return added;
+}
+
+// 5.1.11 (dump_records = 1): every record of each update to Output/preferences/WXPlane-records.csv (overwritten each update), to match a
+// screenshot's cloud edges to the records on either side of them
+void dumpRecords(const std::vector<Todo>& todo) {
+    std::string path = g_cfgPath;
+    const size_t sl = path.find_last_of("/\\");
+    path = (sl == std::string::npos ? std::string() : path.substr(0, sl + 1)) + "WXPlane-records.csv";
+    FILE* f = std::fopen(path.c_str(), "w");
+    if (!f) { logf("dump_records: cannot write %s", path.c_str()); return; }
+    std::fprintf(f, "key,lat,lon,radius_nm,elev_m,precip,vis_m,qnh_sl_hpa");
+    for (int k = 0; k < XPLM_NUM_CLOUD_LAYERS; ++k) std::fprintf(f, ",type%d,cov%d,base%d_m,top%d_m", k, k, k, k);
+    std::fprintf(f, "\n");
+    for (const auto& t : todo) {
+        const auto& in = t.rec.info;
+        std::fprintf(f, "%s,%.5f,%.5f,%.2f,%.0f,%.2f,%.0f,%.1f", t.key.c_str(), t.rec.lat, t.rec.lon, in.radius_nm, t.rec.elev, in.precip_rate, in.visibility, in.pressure_sl / 100.0);
+        for (int k = 0; k < XPLM_NUM_CLOUD_LAYERS; ++k)
+            std::fprintf(f, ",%.2f,%.2f,%.0f,%.0f", in.cloud_layers[k].cloud_type, in.cloud_layers[k].coverage, in.cloud_layers[k].alt_base, in.cloud_layers[k].alt_top);
+        std::fprintf(f, "\n");
+    }
+    std::fclose(f);
+    static bool told = false;
+    if (!told) { told = true; logf("dump_records: every record of each update goes to %s", path.c_str()); }
+}
+
 // Cloud layers line up across all records (see the call in applyResult). X-Plane drops empty slots and moves the rest down (the read-back
 // showed our slot 1 deck as its layer 0), then blends layer 0 with layer 0 of the neighbouring record, layer 1 with layer 1 and so on.
 // So a record with fog + deck next to one with only the deck blended the fog into the deck, and a record whose deck sat in another slot
@@ -2843,12 +2939,82 @@ void applyResult(const wx::FetchResult& res, bool fromFetch) {
             todo.push_back({key, r});
         }
     }
+    // 5.1.11 (storm_skirt): a thunderstorm core of the natural picture stood at its full height as a square column with smooth vertical
+    // walls over the low cloud around it (Fort Lauderdale, 2026-11-30: 7 cores, echo tops to 13 km). On each of six sides where no rain
+    // record of 60 % of the core's height stands next to it, a skirt record half as tall, with less cover, as towering cumulus: the core
+    // steps down there.
+    int skirtCount = 0;
+    if (g_cfg.stormSkirt && g_cfg.radar && res.radar.ok && res.radar.natural) {
+        std::vector<Todo> skirts;
+        for (const auto& t : todo) {
+            if (t.key.compare(0, 6, "radar:") != 0 || !(t.rec.info.precip_rate > 0.0f)) continue;
+            int core = -1;
+            for (int k = 0; k < XPLM_NUM_CLOUD_LAYERS; ++k)
+                if (t.rec.info.cloud_layers[k].cloud_type > 2.7f && t.rec.info.cloud_layers[k].coverage > 0.3f) core = k;
+            if (core < 0) continue;
+            const XPLMWeatherInfoClouds_t& C = t.rec.info.cloud_layers[core];
+            const float depth = C.alt_top - C.alt_base;
+            if (depth < 3000.0f) continue;
+            const double R = t.rec.info.radius_nm;
+            const double kLon = 1.0 / std::max(0.2, std::cos(t.rec.lat * 3.14159265358979 / 180.0));
+            for (int i = 0; i < 6; ++i) {
+                const double ang = 6.283185307179586 * (i + 0.5) / 6.0;
+                const double sLat = t.rec.lat + 1.0 * R * std::cos(ang) / 60.0, sLon = t.rec.lon + 1.0 * R * std::sin(ang) / 60.0 * kLon;
+                // on this side a rain record of 60 % of the core's height or more already stands next to it: no wall here
+                bool tall = false;
+                for (const auto& u : todo) {
+                    if (&u == &t || u.key.compare(0, 6, "radar:") != 0 || !(u.rec.info.precip_rate > 0.0f)) continue;
+                    if (wx::distNm(sLat, sLon, u.rec.lat, u.rec.lon) > std::max(1.0f, u.rec.info.radius_nm)) continue;
+                    for (int k = 0; k < XPLM_NUM_CLOUD_LAYERS && !tall; ++k)
+                        if (u.rec.info.cloud_layers[k].coverage > 0.2f && u.rec.info.cloud_layers[k].alt_top >= C.alt_base + 0.6f * depth) tall = true;
+                    if (tall) break;
+                }
+                if (tall) continue;
+                Todo sk = t;
+                sk.key = t.key + ":skirt" + std::to_string(i);
+                sk.rec.lat = sLat;
+                sk.rec.lon = sLon;
+                sk.rec.holdOf.clear();
+                sk.rec.info.radius_nm = (float)std::max(1.0, 0.6 * R);
+                XPLMWeatherInfoClouds_t& L = sk.rec.info.cloud_layers[core];
+                L.cloud_type = 2.5f;                                    // towering cumulus around the core
+                L.coverage = std::max(0.3f, 0.6f * C.coverage);
+                L.alt_top = C.alt_base + std::max(1500.0f, 0.5f * depth);
+                sk.rec.info.precip_rate *= 0.5f;
+                sk.rec.info.max_altitude_msl_ft = std::max(sk.rec.info.max_altitude_msl_ft, L.alt_top / 0.3048f);
+                seen[sk.key] = true;
+                skirts.push_back(sk);
+                ++skirtCount;
+            }
+        }
+        for (auto& k : skirts) todo.push_back(k);
+    }
     const auto tPh3 = Clock::now();
     // Natural picture: the dry records around and between the rain (the stations' blended weather, like a gap-fill tile, in the size of
     // their square). They take the place of the gap-fill tiles there, so the rain ends where the radar's does, not on the 12 nm tile grid.
-    int dryCount = 0;
+    int dryCount = 0, drySplit = 0;
     if (g_cfg.radar && res.radar.ok && res.radar.natural && !res.stations.empty()) {
-        for (const auto& c : res.radar.dryCells) {
+        // 5.1.11 (natural_dry_max_nm): a dry square stands for one set of clouds over its whole area, and X-Plane changes between two
+        // squares along their edge: a 24 nm square beside 6 nm ones made long straight edges and stair steps in the decks (Fort
+        // Lauderdale, 2026-11-30). Squares wider than natural_dry_max_nm are split into four (or sixteen) smaller ones.
+        std::vector<wx::RadarCell> dryList;
+        for (const auto& c0 : res.radar.dryCells) {
+            if (!(g_cfg.naturalDryMaxNm > 0) || c0.sizeNm <= g_cfg.naturalDryMaxNm + 0.01) { dryList.push_back(c0); continue; }
+            int n = 2;
+            while (c0.sizeNm / n > g_cfg.naturalDryMaxNm + 0.01 && n < 8) n *= 2;
+            const double sub = c0.sizeNm / n, kLon = 1.0 / std::max(0.2, std::cos(c0.lat * 3.14159265358979 / 180.0));
+            for (int a = 0; a < n; ++a)
+                for (int b = 0; b < n; ++b) {
+                    wx::RadarCell c = c0;
+                    c.sizeNm = (float)sub;
+                    c.lat = c0.lat + ((a + 0.5) * sub - 0.5 * c0.sizeNm) / 60.0;
+                    c.lon = c0.lon + ((b + 0.5) * sub - 0.5 * c0.sizeNm) / 60.0 * kLon;
+                    c.key = c0.key + ":" + std::to_string(a) + std::to_string(b);
+                    dryList.push_back(c);
+                }
+            ++drySplit;
+        }
+        for (const auto& c : dryList) {
             const wx::Station* nearest = &res.stations[0];
             double nd = 1e9;
             for (const auto& st : res.stations) { const double d = wx::distNm(c.lat, c.lon, st.lat, st.lon); if (d < nd) { nd = d; nearest = &st; } }
@@ -2858,11 +3024,18 @@ void applyResult(const wx::FetchResult& res, bool fromFetch) {
             wx::XpWx x = wx::buildXp(syn, g_cfg, now, &res.aloft, anyFog && fogNear(syn.lat, syn.lon, std::max(1.2, c.sizeNm * 0.9), now));
             if (x.fogLayerApplied) { x.clouds[0] = wx::XpCloud(); x.fogLayerApplied = false; }
             x.precip = 0.0f;   // the radar shows no rain here
+            {   // 5.1.11: the nearest airport's low cloud and showers only hold near it, here as in the gap-fill tiles (5.1.10)
+                const wx::LocalFade lf = wx::fadeLocalWeather(x, syn.report, nearest->elevM, nd, g_cfg.localWeatherNm);
+                fadedLow += lf.lowLayers; fadedShowers += lf.showers;
+                if (lf.lowLayers || lf.showers) ++fadedRecs;
+            }
             valFixes += wx::validateXp(x, false, &valNote);
             if (x.visM < 20000.0f) x.visM = std::max(50.0f, x.visM * g_visK);
             XPLMWeatherInfo_t info;
             fillInfo(info, x);
-            info.radius_nm = (float)std::max(1.2, c.sizeNm * 0.9);
+            // 5.1.11 (natural_dry_overlap): a dry square's circle as a share of its side, 0.9 like the rain squares by default; more
+            // overlap blends two dry squares over a wider band, but together with the split above it made walls in the harness (1.0-1.1)
+            info.radius_nm = (float)std::max(1.2, c.sizeNm * std::max(0.9, g_cfg.naturalDryOverlap));
             Rec r;
             r.airport = false;
             r.lat = c.lat; r.lon = c.lon; r.elev = nearest->elevM;
@@ -2883,8 +3056,13 @@ void applyResult(const wx::FetchResult& res, bool fromFetch) {
     // sloped down to the ground; seen from above, where its coverage still showed, that was a long thin ribbon or a ring in clear air.
     // An empty slot now carries the base, top and type of the same slot in the nearest record that has a cloud there, with (almost) no
     // coverage, so towards the clear side the deck only thins out, at its own height.
+    {
+        const int hd = spreadHighDecks(todo, res.stations);
+        if (hd > 0) logf("high cloud: %d record(s) near airports that cannot report above 12,000 ft took the high deck of airports that do, fading out over %.0f nm (high_cloud_spread_nm)", hd, g_cfg.highCloudSpreadNm);
+    }
     matchEmptyLayers(todo);
     smoothPressure(todo, res.stations, res.modelMsl);
+    if (g_cfg.dumpRecords) dumpRecords(todo);
     {
         static std::string lastNote;
         if (g_pressureNote != lastNote) {
@@ -2998,7 +3176,8 @@ void applyResult(const wx::FetchResult& res, bool fromFetch) {
             float maxDbz = 0, maxTop = 0; int cb = 0, steady = 0;
             for (const auto& c : res.radar.cells) { maxDbz = std::max(maxDbz, c.dbz); maxTop = std::max(maxTop, c.topM); if (c.dbz >= 40 && !c.stratiform) ++cb; if (c.stratiform) ++steady; }
             if (res.radar.natural)
-                logf("radar: natural picture: %d rain records, %d dry records around them (radar_natural = 0 goes back to 12 nm blocks)%s", stormCount, dryCount,
+                logf("radar: natural picture: %d rain records, %d dry records around them (%d wide square(s) split to %.0f nm or less), %d skirt record(s) "
+                     "around storm cores (radar_natural = 0 goes back to 12 nm blocks)%s", stormCount, dryCount, drySplit, g_cfg.naturalDryMaxNm, skirtCount,
                      res.radar.note.empty() ? "" : (" - " + res.radar.note).c_str());
             logf("radar: %s, %d echo blocks, %d cells applied (%d convective at 40+ dBZ = cumulonimbus, %d steady rain/snow), strongest %.0f dBZ, highest echo top %.0f m%s%s; %d hole(s) interpolated, %d rim cell(s)",
                  res.radar.source.c_str(), res.radar.echoBlocks, stormCount, cb, steady, maxDbz, maxTop,
@@ -4373,8 +4552,8 @@ void uiBuildAny(const wx::UiFonts& fonts, float w, float h, bool poppedOut, bool
     if (act.maxTurbChanged || act.maxTurbReleased) g_cfg.maxTurbulence = std::max(0.0, std::min(1.0, act.maxTurb));
     if (act.wsOddsChanged || act.wsOddsReleased) g_cfg.windshearOdds = std::max(0.0, std::min(1.0, act.wsOdds));
     if (act.wsOddsReleased) wx::saveConfig(g_cfgPath, g_cfg);
-    if (act.cloudBrightChanged || act.cloudBrightReleased) { g_cfg.cloudBrightness = std::max(0.5, std::min(2.0, act.cloudBright)); cloudLook(); }
-    if (act.cloudBrightReleased) { wx::saveConfig(g_cfgPath, g_cfg); logf("cloud brightness: set to %.0f %% (cloud_brightness = %.2f)", g_cfg.cloudBrightness * 100.0, g_cfg.cloudBrightness); }
+    if (act.cloudBrightChanged || act.cloudBrightReleased) { g_cfg.cloudBrightness = std::max(1.0, std::min(3.0, act.cloudBright)); cloudLook(); }
+    if (act.cloudBrightReleased) { wx::saveConfig(g_cfgPath, g_cfg); logf("cloud brightness: set to %.0f %% (cloud_brightness = %.2f)", (g_cfg.cloudBrightness - 1.0) * 50.0, g_cfg.cloudBrightness); }
     if (act.maxTurbReleased) {
         wx::saveConfig(g_cfgPath, g_cfg);
         if (g_cfg.enabled && g_haveLast) g_reapplyRequested = true;

@@ -38,7 +38,12 @@ bool loadConfig(const std::string& path, Config& c) {
         if (k == "xp_base_clear") { c.xpBaseClear = toBool(v); continue; }
         if (k == "xp_base_pressure") { c.xpBasePressure = toBool(v); continue; }
         if (k == "local_weather_nm") { c.localWeatherNm = std::max(0.0, std::min(60.0, std::atof(v.c_str()))); continue; }
-        if (k == "cloud_brightness") { c.cloudBrightness = std::max(0.5, std::min(2.0, std::atof(v.c_str()))); continue; }
+        if (k == "cloud_brightness") { c.cloudBrightness = std::max(1.0, std::min(3.0, std::atof(v.c_str()))); continue; }
+        if (k == "high_cloud_spread_nm") { c.highCloudSpreadNm = std::max(0.0, std::min(200.0, std::atof(v.c_str()))); continue; }
+        if (k == "natural_dry_max_nm") { c.naturalDryMaxNm = std::max(0.0, std::min(48.0, std::atof(v.c_str()))); continue; }
+        if (k == "natural_dry_overlap") { c.naturalDryOverlap = std::max(0.9, std::min(1.5, std::atof(v.c_str()))); continue; }
+        if (k == "storm_skirt") { c.stormSkirt = toBool(v); continue; }
+        if (k == "dump_records") { c.dumpRecords = toBool(v); continue; }
         if (k == "pressure_anchor_nm") { c.pressureAnchorNm = std::max(0.0, std::min(200.0, std::atof(v.c_str()))); continue; }
         if (k == "pressure_model_check") { c.pressureModelCheck = toBool(v); continue; }
         if (k == "detailed_log") { c.detailedLog = toBool(v); continue; }
@@ -231,6 +236,11 @@ bool saveConfig(const std::string& path, const Config& c) {
       << "xp_base_pressure = " << (c.xpBasePressure ? 1 : 0) << "\n"
       << "local_weather_nm = " << c.localWeatherNm << "\n"
       << "cloud_brightness = " << c.cloudBrightness << "\n"
+      << "high_cloud_spread_nm = " << c.highCloudSpreadNm << "\n"
+      << "natural_dry_max_nm = " << c.naturalDryMaxNm << "\n"
+      << "natural_dry_overlap = " << c.naturalDryOverlap << "\n"
+      << "storm_skirt = " << (c.stormSkirt ? 1 : 0) << "\n"
+      << "dump_records = " << (c.dumpRecords ? 1 : 0) << "\n"
       << "detailed_log = " << (c.detailedLog ? 1 : 0) << "\n"
       << "avitab_tab = " << (c.avitabTab ? 1 : 0) << "\n"
       << "avitab_icon_x = " << c.avitabIconX << "\n"

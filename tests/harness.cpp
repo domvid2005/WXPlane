@@ -284,10 +284,12 @@ static std::string g_pirepJson;
 static bool g_operaEdge = false;   // HARNESS_SQUARES_EDGE=1: clear sky on both sides of that storm's band (the deep cloud ends against nothing)
 static bool g_operaFront = false;  // HARNESS_FRONT: the storm band's echo (cores to 55 dBZ) but a winter front: rain in the model, no thunder reported (Dublin 2026-11-23)
 static bool g_operaLight = false;  // HARNESS_TOWERS: light, patchy rain with speckle under a low deck, no deep cloud in the model (Zurich 2026-11-23)
-static bool g_operaStorm = false;  // HARNESS_SQUARES: a natural-looking European storm in the mock composite, and the model's cloud for it
+static bool g_operaStorm = false;
+static bool g_skirt = false;   // HARNESS_SKIRT (5.1.11): the 50 dBZ block over LEMD is a thunderstorm (LEMD reports +TSRA with CB)  // HARNESS_SQUARES: a natural-looking European storm in the mock composite, and the model's cloud for it
 static bool g_jet = false;         // HARNESS_JET: open water under a jet stream, the tropopause low north of 42.5 N and high south of it
 static bool g_sparse = false;
-static bool g_mildura = false;   // HARNESS_MILDURA (5.1.10): YMIA the only airport, "+SHRA SCT004 BKN013 BKN019", 1200 m
+static bool g_mildura = false;
+static bool g_florida = false;   // HARNESS_HIGHDECK (5.1.11): KFLL reports SCT160 BKN210, the airports around it nothing above 12,000 ft   // HARNESS_MILDURA (5.1.10): YMIA the only airport, "+SHRA SCT004 BKN013 BKN019", 1200 m
 static std::string g_cwidAlt = "3036";   // CWID's altimeter setting: wrong by about 15 hPa; HARNESS_APPROACH_GRADIENT: 3012, a real gradient across the area   // HARNESS_SPARSE: Yellowknife, the other airports 74-110 nm away, one of them with a wrong altimeter setting
 static bool g_highField = false;   // HARNESS_HIGHFIELD: four fields around Denver, 1,500-1,800 m high, 15-20 C colder than standard
 static bool g_ocean = false, g_oceanModel = false; static int g_oceanMetar = 0;   // HARNESS_OCEAN: METAR searches answer HTTP 204 (open water)   // HARNESS_TURB: pilot reports served for /api/data/pirep
@@ -542,6 +544,17 @@ CURLcode curl_easy_perform(CURL* c) {
         b += "]";
         e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
     }
+    if (g_florida && e->url.find("aviationweather.gov/api/data/metar?bbox") != std::string::npos) {
+        static std::string b;
+        b = "[{\"icaoId\":\"KFLL\",\"lat\":26.0726,\"lon\":-80.1527,\"elev\":3,\"rawOb\":\"KFLL " + utcStamp(20) + " 16007KT 10SM FEW021 SCT160 BKN210 28/23 A2998\"},"
+            "{\"icaoId\":\"KFXE\",\"lat\":26.1973,\"lon\":-80.1707,\"elev\":4,\"rawOb\":\"KFXE " + utcStamp(20) + " 15008KT 10SM FEW025 28/22 A2998\"},"
+            "{\"icaoId\":\"KHWO\",\"lat\":26.0012,\"lon\":-80.2407,\"elev\":3,\"rawOb\":\"KHWO " + utcStamp(20) + " 16006KT 10SM FEW020 28/23 A2998\"},"
+            "{\"icaoId\":\"KBCT\",\"lat\":26.3785,\"lon\":-80.1077,\"elev\":4,\"rawOb\":\"KBCT " + utcStamp(20) + " 15008KT 10SM SCT025 28/22 A2998\"},"
+            "{\"icaoId\":\"KPBI\",\"lat\":26.6832,\"lon\":-80.0956,\"elev\":6,\"rawOb\":\"KPBI " + utcStamp(20) + " 14009KT 10SM FEW030 27/22 A2998\"},"
+            "{\"icaoId\":\"KFPR\",\"lat\":27.4951,\"lon\":-80.3683,\"elev\":7,\"rawOb\":\"KFPR " + utcStamp(20) + " AUTO 13008KT 10SM CLR 26/21 A2999\"},"
+            "{\"icaoId\":\"KVRB\",\"lat\":27.6556,\"lon\":-80.4179,\"elev\":8,\"rawOb\":\"KVRB " + utcStamp(20) + " 13008KT 10SM SKC 26/21 A2999\"}]";
+        e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
+    }
     if (g_mildura && e->url.find("aviationweather.gov/api/data/metar?bbox") != std::string::npos) {
         static std::string b;
         b = "[{\"icaoId\":\"YMIA\",\"lat\":-34.2292,\"lon\":142.0858,\"elev\":53,\"rawOb\":\"YMIA " + utcStamp(20) + " AUTO 01009KT 1200 +SHRA SCT004 BKN013 BKN019 21/21 Q1009\"}]";
@@ -617,7 +630,7 @@ CURLcode curl_easy_perform(CURL* c) {
     }
     if (!g_operaHead.empty() && e->url.find("aviationweather.gov/api/data/metar?") != std::string::npos) {   // Madrid
         static std::string b;
-        b = "[{\"icaoId\":\"LEMD\",\"lat\":40.4722,\"lon\":-3.5608,\"elev\":609,\"rawOb\":\"LEMD " + utcStamp(90) + " 24012KT 9999 -RA BKN020 OVC040 12/10 Q1008\"},"
+        b = "[{\"icaoId\":\"LEMD\",\"lat\":40.4722,\"lon\":-3.5608,\"elev\":609,\"rawOb\":\"LEMD " + utcStamp(90) + (g_skirt ? " 24012KT 9999 +TSRA FEW015CB BKN020 12/10 Q1008\"}," : " 24012KT 9999 -RA BKN020 OVC040 12/10 Q1008\"},") +
             "{\"icaoId\":\"LETO\",\"lat\":40.4967,\"lon\":-3.4458,\"elev\":617,\"rawOb\":\"LETO " + utcStamp(90) + " 23010KT 9999 -RA BKN025 12/10 Q1008\"}]";
         e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
     }
@@ -1002,6 +1015,45 @@ static std::string operaTileFor(uint64_t off) {
     return z;
 }
 
+// HARNESS_SKIRT (5.1.11, Fort Lauderdale 2026-11-30): a thunderstorm core standing above the rain around it rose as a square column with
+// vertical walls. The 50 dBZ block over LEMD (in 20 dBZ rain, LEMD reporting +TSRA with CB): skirt records step down from the core on
+// the sides where nothing of its height stands, lower than the core and over its base.
+static int runSkirt() {
+    const char* kCfg = hpath("WXPlane.cfg");
+    { FILE* f = std::fopen(kCfg, "w"); std::fputs("config_version = 32\nmanual_refresh_gap_s = 0\nradar = 1\nstartup_delay_s = 0\nfill_gaps = 0\nstartup_wait_fps = 0\nstartup_staged = 0\nmax_age_hours = 40\nrealistic_turbulence = 0\nwindshear = 0\n", f); std::fclose(f); }
+    g_operaHead = readFile("tests/data/opera_head.bin");
+    CHECK(g_operaHead.size() == 5469);
+    g_skirt = true;
+    g_loadingFlag = 0;
+    g_lat = 40.4722; g_lon = -3.5608; g_elev = 1500; g_agl = 900;
+    char n[256], s[256], d[256];
+    CHECK(XPluginStart(n, s, d) == 1);
+    CHECK(XPluginEnable() == 1);
+    for (int i = 0; i < 1500 && g_logAll.find("all weather records handed to X-Plane") == std::string::npos; ++i) { g_cb(1, 1, i, nullptr); std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+    for (int i = 0; i < 100; ++i) { g_cb(1, 1, i, nullptr); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
+    const size_t at = g_logAll.find("radar: natural picture");
+    if (at != std::string::npos) std::printf("[skirt] %s\n", g_logAll.substr(at, g_logAll.find('\n', at) - at).c_str());
+    int skirts = 0, bad = 0;
+    float coreTop = 0;
+    for (const auto& c : g_calls)
+        for (const auto& L : c.info.cloud_layers) if (L.cloud_type > 2.7f) coreTop = std::max(coreTop, L.alt_top);
+    for (const auto& c : g_calls) {
+        if (c.airport || !(c.info.precip_rate > 0.0f)) continue;
+        bool sk = false; float top = 0, base = 1e9f;
+        for (const auto& L : c.info.cloud_layers) if (L.cloud_type > 2.3f && L.cloud_type < 2.7f && L.coverage > 0.25f) { sk = true; top = std::max(top, L.alt_top); base = std::min(base, L.alt_base); }
+        if (!sk) continue;
+        ++skirts;
+        if (!(top < coreTop - 500.0f && top > base + 1000.0f)) ++bad;
+    }
+    std::printf("[skirt] core top %.0f m; %d record(s) of towering cumulus around it, %d not stepping down\n", coreTop, skirts, bad);
+    CHECK(coreTop > 6000.0f);
+    CHECK(g_logAll.find("skirt record(s)") != std::string::npos && g_logAll.find(" 0 skirt record(s)") == std::string::npos);
+    CHECK(skirts > 0 && bad == 0);
+    XPluginDisable(); XPluginStop();
+    std::printf(g_fail ? "HARNESS_SKIRT FAILED (%d)\n" : "HARNESS_SKIRT OK (%d failures)\n", g_fail);
+    return g_fail ? 1 : 0;
+}
+
 static int runOpera() {
     // Madrid: no MRMS, the European composite gives the storms (tiles downloaded once per 5-minute slot)
     const char* kCfg = hpath("WXPlane.cfg");
@@ -1065,6 +1117,7 @@ static int runSquares() {
     const char* kCfg = hpath("WXPlane.cfg");
     { FILE* f = std::fopen(kCfg, "w"); std::fputs("config_version = 31\nmanual_refresh_gap_s = 0\nradar = 1\nstartup_delay_s = 0\nstartup_wait_fps = 0\nstartup_staged = 0\nmax_age_hours = 40\nrealistic_turbulence = 0\nuse_atis = 0\nwindshear = 0\n", f);
       if (off) std::fputs("deck_shape = 0\n", f);
+      if (const char* x = std::getenv("HARNESS_EXTRA_CFG")) { std::string e = x; for (auto& ch : e) if (ch == ';') ch = '\n'; std::fputs((e + "\n").c_str(), f); }
       std::fclose(f); }
     g_operaHead = readFile("tests/data/opera_head.bin");
     g_operaStorm = true;
@@ -1567,6 +1620,48 @@ static int runViscal() {
     return g_fail ? 1 : 0;
 }
 
+// HARNESS_HIGHDECK (5.1.11, Fort Lauderdale 2026-11-30): KFLL's SCT160 BKN210 ended on the straight line where KFLL stopped being the
+// nearest airport, since the airports around it report nothing above 12,000 ft (they cannot see that high) and the model had none. Now
+// the records near those airports carry the deck too, fading out by high_cloud_spread_nm (100), and none near KVRB (an observer's SKC).
+static int runHighDeck() {
+    const char* kCfg = hpath("WXPlane.cfg");
+    { FILE* f = std::fopen(kCfg, "w"); std::fputs("config_version = 32\nmanual_refresh_gap_s = 0\nradar = 0\nstartup_delay_s = 0\nstartup_wait_fps = 0\nstartup_staged = 0\nmax_age_hours = 40\nrealistic_turbulence = 0\nuse_atis = 0\nwindshear = 0\nmodel_clouds = 0\nmodel_cirrus = 0\n", f); std::fclose(f); }   // the global model had no cloud up there
+    g_florida = true;
+    g_loadingFlag = 0;
+    g_lat = 26.20; g_lon = -80.17; g_elev = 1500; g_agl = 1500;
+    char n[256], s[256], d[256];
+    CHECK(XPluginStart(n, s, d) == 1);
+    CHECK(XPluginEnable() == 1);
+    for (int i = 0; i < 1500 && g_logAll.find("all weather records handed to X-Plane") == std::string::npos; ++i) { g_cb(1, 1, i, nullptr); std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+    for (int i = 0; i < 100; ++i) { g_cb(1, 1, i, nullptr); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
+    CHECK(g_logAll.find("high cloud: ") != std::string::npos);
+    // the high deck (base above 4,500 m) in each record, by distance from KFLL
+    auto highCov = [](const Call& c) { float m = 0; for (const auto& L : c.info.cloud_layers) if (L.alt_base > 4500.0f && L.coverage > 0.05f) m = std::max(m, L.coverage); return m; };
+    double near30 = 0, n30 = 0, mid = 0, nMid = 0;
+    int nFar = 0, fxeHigh = 0;
+    float farMax = 0, kvrbMax = 0;
+    for (const auto& c : g_calls) {
+        if (c.airport) continue;
+        const double dF = wx::distNm(c.lat, c.lon, 26.0726, -80.1527), dV = wx::distNm(c.lat, c.lon, 27.6556, -80.4179), dX = wx::distNm(c.lat, c.lon, 26.1973, -80.1707);
+        const float h = highCov(c);
+        if (dX < 0.3) fxeHigh = h > 0.2f;
+        if (dV < 8.0) kvrbMax = std::max(kvrbMax, h);
+        if (dF > 8.0 && dF < 30.0) { near30 += h; ++n30; }
+        else if (dF > 50.0 && dF < 80.0) { mid += h; ++nMid; }
+        else if (dF > 105.0 && c.lat > 26.9) { ++nFar; farMax = std::max(farMax, h); if (h > 0.15f && std::getenv("HARNESS_VERBOSE")) { std::printf("[highdeck] far %.3f %.3f r %.1f %s:", c.lat, c.lon, c.info.radius_nm, c.where.c_str()); for (const auto& L : c.info.cloud_layers) std::printf(" [%.1f %.2f %.0f-%.0f]", L.cloud_type, L.coverage, L.alt_base, L.alt_top); std::printf("\n"); } }
+    }
+    std::printf("[highdeck] high deck cover: 8-30 nm from KFLL %.2f (%.0f records), 50-80 nm %.2f (%.0f), beyond 105 nm at most %.2f (%d records); at KFXE %s; near KVRB (SKC) at most %.2f\n",
+                n30 ? near30 / n30 : 0, n30, nMid ? mid / nMid : 0, nMid, farMax, nFar, fxeHigh ? "yes" : "no", kvrbMax);
+    CHECK(n30 > 3 && near30 / n30 > 0.4);       // near KFLL the deck goes on over the airports around it
+    CHECK(nMid > 0 && mid / nMid < near30 / n30); // and thins out further away
+    CHECK(nFar > 0 && farMax < 0.15f);           // all but gone beyond 100 nm up the coast (out over the Bahamas KFLL is the nearest airport, so its own weather is there as always) (what is left is the cloud smoothing's thin fringe)
+    CHECK(kvrbMax < 0.15f);                      // and only that fringe at an airport whose observer saw a clear sky
+    CHECK(fxeHigh);                              // KFXE's own record carries it as well (it cannot see that high)
+    XPluginDisable(); XPluginStop();
+    std::printf(g_fail ? "HARNESS_HIGHDECK FAILED (%d)\n" : "HARNESS_HIGHDECK OK (%d failures)\n", g_fail);
+    return g_fail ? 1 : 0;
+}
+
 static int runHighField() {
     const char* kCfg = hpath("WXPlane.cfg");
     { FILE* f = std::fopen(kCfg, "w"); std::fputs("config_version = 31\nmanual_refresh_gap_s = 0\nradar = 0\nstartup_delay_s = 0\nstartup_wait_fps = 0\nstartup_staged = 0\nmax_age_hours = 40\nrealistic_turbulence = 0\nuse_atis = 0\n", f); std::fclose(f); }
@@ -1895,6 +1990,8 @@ int main() {
     if (std::getenv("HARNESS_SPARSE") || std::getenv("HARNESS_SPARSE_OLD")) return runSparse();
     if (std::getenv("HARNESS_EDGES")) return runEdges();
     if (std::getenv("HARNESS_MILDURA")) return runMildura();
+    if (std::getenv("HARNESS_SKIRT")) return runSkirt();
+    if (std::getenv("HARNESS_HIGHDECK")) return runHighDeck();
     if (std::getenv("HARNESS_VISCAL")) return runViscal();
     if (std::getenv("HARNESS_APPROACH") || std::getenv("HARNESS_APPROACH_OLD") || std::getenv("HARNESS_APPROACH_GRADIENT")) return runApproach();
     if (std::getenv("HARNESS_HIGHFIELD")) return runHighField();

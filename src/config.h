@@ -14,7 +14,12 @@ struct Config {
     bool detailedLog = true;      // Log.txt gets WXPlane's detail lines (record dumps, weather watch, blend, frame and visibility checks...); off: only the main events and problems
     bool xpBaseClear = true;      // 5.1.8: X-Plane's own base clouds and rain cleared (its manual preset's) while WXPlane sets the weather (baseSteady)
     double localWeatherNm = 15;   // 5.1.10: an airport's low cloud and showers fade out of gap-fill records from here to 3x here (0 = copied out to the search radius)
-    double cloudBrightness = 1.0; // 5.1.10: X-Plane's cloud lighting (ambient light on clouds), 0.5 darker .. 2.0 lighter; 1.0 leaves X-Plane's own
+    double cloudBrightness = 1.0; // X-Plane's cloud lighting (ambient light on clouds), 1.0 (X-Plane's own) .. 3.0 whitest (5.1.11; 5.1.10 had 0.5-2.0); the slider shows (x-1)/2 as 0-100 %
+    double highCloudSpreadNm = 100; // 5.1.11: a high deck (12,000 ft and up) an airport reports reaches the records of airports that cannot report that high, fading out by here (0 = off)
+    double naturalDryMaxNm = 12;  // 5.1.11: dry squares of the radar's natural picture wider than this are split (0 = keep 24 nm squares)
+    double naturalDryOverlap = 0.9; // 5.1.11: a dry square's record radius as a share of its side, 0.9-1.5 (0.9 as rain squares; more overlap made walls in the harness)
+    bool stormSkirt = true;       // 5.1.11: a ring of lower towering cumulus around thunderstorm cores that stand alone (no vertical walls)
+    bool dumpRecords = false;     // 5.1.11: write every record of each update to Output/preferences/WXPlane-records.csv
     bool xpBasePressure = true;   // 5.1.9: X-Plane's own base sea-level pressure set to WXPlane's at the aircraft (it shows through while X-Plane fades records in)
     bool stormSupport = true;     // 5.1.8: a thunderstorm from the radar needs a report, the model or a high echo top to agree (confirmConvection)
     bool xpMetarFile = true;      // 5.1.5: the world's METARs written as X-Plane's own METAR file (Output/real weather), for add-ons that read it
