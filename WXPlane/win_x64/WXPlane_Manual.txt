@@ -1,5 +1,5 @@
 ================================================================================
-  WXPlane 5.1.10 for X-Plane 12  -  User Manual
+  WXPlane 5.1.13 for X-Plane 12  -  User Manual
 ================================================================================
 
 WXPlane replaces X-Plane 12's weather with live, real-world data: airport
@@ -359,9 +359,28 @@ SETTINGS
                                        its shower rain fade out of the area
                                        between this distance and 3 times it
                                        (0 = copied out to the search radius)
-      cloud_brightness          (1.0)  X-Plane's cloud lighting, 0.5 darker to
-                                       2.0 lighter; 1.0 leaves X-Plane's own
-                                       (the slider on the Settings tab)
+      cloud_brightness          (1.0)  how white X-Plane's clouds are, 1.0
+                                       (X-Plane's own) to 3.0 whitest; the
+                                       Cloud whiteness slider on the Settings
+                                       tab shows it as 0-100 %
+      high_cloud_spread_nm      (100)  a high deck (12,000 ft and up) reported
+                                       by an airport that can see that high
+                                       goes on over the airports around it
+                                       that cannot (automatic stations),
+                                       fading out over this distance
+                                       (0 = as in 5.1.10)
+      natural_dry_max_nm        (12)   dry areas of the radar's natural
+                                       picture wider than this are split
+                                       into smaller ones, each from its own
+                                       nearest airport (0 = not split)
+      natural_dry_overlap       (0.9)  how far each dry area reaches, as a
+                                       share of its size (0.9 to 1.5)
+      storm_skirt               (1)    lower cloud with lighter rain around
+                                       deep storm cores, so they do not
+                                       stand as vertical walls
+      dump_records              (0)    write every weather record sent to
+                                       X-Plane to WXPlane-records.csv next
+                                       to WXPlane.cfg (for troubleshooting)
       pressure_anchor_nm        (30)   around each airport the pressure is
                                        the airport's own, blending into the
                                        smooth average between airports over

@@ -1,9 +1,9 @@
 lin_x64/LICENSES.txt|3713626166
-lin_x64/WXPlane.xpl|2414206422
-lin_x64/WXPlane_Manual.txt|797684417
+lin_x64/WXPlane.xpl|3214811100
+lin_x64/WXPlane_Manual.txt|2109508812
 mac_x64/LICENSES.txt|3713626166
-mac_x64/WXPlane.xpl|435453100
-mac_x64/WXPlane_Manual.txt|797684417
+mac_x64/WXPlane.xpl|1500412366
+mac_x64/WXPlane_Manual.txt|2109508812
 win_x64/LICENSES.txt|2321790390
-win_x64/WXPlane.xpl|707114088
-win_x64/WXPlane_Manual.txt|3276093813
+win_x64/WXPlane.xpl|3864957673
+win_x64/WXPlane_Manual.txt|3763115054
