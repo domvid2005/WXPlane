@@ -36,7 +36,7 @@ float coverPlace(const Station& st, const CloudGroup& g, const std::vector<Stati
         const int cat = g.cover + 1;   // FEW 1 .. OVC 4
         for (const Station& o : *nb) {
             if (o.icao == st.icao) continue;
-            if (o.report.clouds.empty() && !o.report.clearSky && !o.report.skyClearAll) continue;   // no sky in its report: says nothing
+            if ((o.report.clouds.empty() && !o.report.clearSky && !o.report.skyClearAll) || o.report.skyFilled) continue;   // no sky in its report (or one taken from another airport): says nothing
             const double d = distNm(st.lat, st.lon, o.lat, o.lon);
             if (d > 40.0) continue;
             int ocat = 0;   // its cover at this height (within 1500 ft): none is a clearer sky there
@@ -65,7 +65,7 @@ void mergeAtis(Station& st, const Report& a, const std::string& text) {
     if (a.hasVis) { r.hasVis = true; r.visM = a.visM; r.cavok = a.cavok; }
     if (a.hasTemp) { r.hasTemp = true; r.tempC = a.tempC; r.hasDewp = a.hasDewp; r.dewpC = a.dewpC; }
     if (a.hasAltim) { r.hasAltim = true; r.altimHpa = a.altimHpa; }
-    if (!a.clouds.empty() || a.clearSky) { r.clouds = a.clouds; r.clearSky = a.clearSky; }
+    if (!a.clouds.empty() || a.clearSky) { r.clouds = a.clouds; r.clearSky = a.clearSky; r.skyFilled = false; }
     if (!a.wxText.empty() || a.hasVis) {
         // ATIS carries its own present-weather picture; replace the METAR's.
         r.fog = a.fog; r.shallowFog = a.shallowFog; r.patchyFog = a.patchyFog; r.mist = a.mist; r.haze = a.haze;
@@ -817,6 +817,40 @@ int fillMissing(std::vector<Station>& st, double rangeNm) {
         if (!r.hasAltim) {
             auto v = pick([](const Report& q) { return q.hasAltim; });
             if (!v.empty()) { double sw = 0, m = 0; for (const auto& n : v) { m += n.w * n.s->report.altimHpa; sw += n.w; } r.hasAltim = true; r.altimHpa = m / sw; note("pressure", v); }
+        }
+        // 5.1.13: no sky at all. An automatic station whose cloud sensor is out sends no sky group and no CLR ("KPLU 010235Z AUTO
+        // 20010G17KT 7SM -RA 11/09 A2952", 2026-12-01): that is no observation, not a clear sky. Read as clear, it cut a hole into the
+        // overcast all around it (OVC055-075 at KTCM, KGRF, KOLM, KTIW), whose edges stood as walls of the deck's whole depth along the
+        // radar's dry squares. The sky is taken from the nearest airport that reported one (a global-model point only where there is
+        // no airport), at the same height above sea level; cumulonimbus and towering cumulus stay with their own airport.
+        if (r.clouds.empty() && !r.clearSky && !r.skyClearAll && !r.cavok) {
+            const Station* src = nullptr;
+            auto ownSky = [](const Report& q) {
+                if (q.skyFilled) return false;
+                if (q.clearSky || q.skyClearAll || q.cavok) return true;
+                for (const auto& g : q.clouds) if (g.cover <= CloudGroup::OVC) return true;   // vertical visibility alone is a fog of its own
+                return false;
+            };
+            for (int pass = 0; pass < 2 && !src; ++pass)
+                for (const auto& n : order)
+                    if ((pass == 1 || n.s->icao.compare(0, 3, "GFS") != 0) && ownSky(n.s->report)) { src = n.s; break; }
+            if (src) {
+                const Report& q = src->report;
+                for (const auto& g0 : q.clouds) {
+                    if (g0.cover > CloudGroup::OVC) continue;
+                    CloudGroup g = g0;
+                    g.kind = 0;
+                    g.baseFtAgl = (int)std::lround(g0.baseFtAgl + (src->elevM - a.elevM) / kFtToM);
+                    if (g.baseFtAgl < 100) continue;   // under this field (it lies higher): no layer on the ground from another airport
+                    r.clouds.push_back(g);
+                }
+                r.clearSky = r.clouds.empty();   // a clear sky there (or only cloud below this field): clear below 12,000 ft here too
+                r.skyClearAll = q.skyClearAll && r.clouds.empty();
+                r.skyFilled = true;
+                if (!a.filled.empty()) a.filled += ", ";
+                a.filled += "sky from " + src->icao;
+                ++filled;
+            }
         }
     }
     return filled;

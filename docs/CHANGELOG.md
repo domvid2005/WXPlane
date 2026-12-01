@@ -1,5 +1,8 @@
 # WXPlane changelog
 
+## 5.1.13
+- No more holes in the cloud around an airport whose cloud sensor is out: an automatic station that sends no sky at all (no cloud group and no CLR; one reported rain with no cloud) was read as a clear sky, and cut a hole into the overcast all around it whose edges stood as walls of the deck's whole depth, along straight lines. A report with no sky now takes the clouds of the nearest airport that reported some, at the same height above sea level (without its cumulonimbus or towering cumulus); the station's Completed note says "sky from ..."
+
 ## 5.1.12
 - Typing on XPTablet: WXPlane's airport search can now be typed in while WXPlane is shown on the XPTablet cockpit tablet. The tablet's keyboard opens under WXPlane's screen (or the computer's keys are passed on, with XPTablet's physical keyboard set), and WXPlane keeps its full layout above it. Needs XPTablet 1.1.7 or later; with an older XPTablet, nothing changes
 

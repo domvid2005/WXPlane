@@ -479,6 +479,35 @@ int main() {
         std::vector<Station> g = {v[0], v[2], gap};
         int filled = fillMissing(g, 80.0);
         CHECK(filled >= 2 && g[2].report.hasWind && g[2].report.hasAltim && g[2].filled.find("wind from") != std::string::npos);
+        // 5.1.13: no sky group at all (KPLU, cloud sensor out, 2026-12-01) is no observation: the sky comes from the nearest airport that has one
+        {
+            auto mk = [](const char* id, double lat, double lon, double elevM, const char* raw) { Station x; x.icao = id; x.lat = lat; x.lon = lon; x.elevM = elevM; x.rawMetar = raw; parseReport(raw, x.report); return x; };
+            std::vector<Station> s = {
+                mk("KPLU", 47.1039, -122.2872, 164, "KPLU 010235Z AUTO 20010G17KT 7SM -RA 11/09 A2952 RMK AO2"),
+                mk("KCLS", 46.6770, -122.9827, 54, "KCLS 010235Z AUTO 16006G12KT 10SM 11/11 A2954 RMK AO2"),
+                mk("KTCM", 47.1377, -122.4765, 98, "KTCM 010237Z AUTO 19016G21KT 10SM FEW024 SCT055 OVC075 11/08 A2950 RMK AO2"),
+                mk("KOLM", 46.9694, -122.9025, 63, "KOLM 010231Z 19013G22KT 10SM -RA SCT026 BKN032 FEW040CB OVC044 10/08 A2950 RMK AO2"),
+                mk("KXXX", 47.1100, -122.3000, 160, "KXXX 010235Z AUTO 20010KT 1/4SM FG VV002 11/11 A2952 RMK AO2"),   // nearest to KPLU, but only a fog of its own
+                mk("KCLR", 46.6800, -122.9900, 54, "KCLR 010235Z AUTO 16006KT 10SM CLR 11/05 A2954 RMK AO2")};       // a sky of its own: left alone
+            fillMissing(s, 80.0);
+            const auto& p = s[0].report;
+            CHECK(p.skyFilled && !p.clearSky && p.clouds.size() == 3 && s[0].filled.find("sky from KTCM") != std::string::npos);   // not from the fog station
+            if (p.clouds.size() == 3) {
+                CHECK(p.clouds[2].cover == CloudGroup::OVC);
+                CHECK(std::abs(p.clouds[2].baseFtAgl - (7500 + (int)std::lround((98.0 - 164.0) / 0.3048))) <= 1);   // the same height above sea level
+                CHECK(std::abs(p.clouds[0].baseFtAgl - (2400 - 217)) <= 1);
+            }
+            // KCLS: the nearest is KCLR's clear sky, which is taken as clear (below 12,000 ft) here too
+            CHECK(s[1].report.skyFilled && s[1].report.clearSky && s[1].report.clouds.empty() && s[1].filled.find("sky from KCLR") != std::string::npos);
+            CHECK(!s[2].report.skyFilled && !s[3].report.skyFilled && !s[5].report.skyFilled && s[5].filled.find("sky") == std::string::npos);
+            // a station whose sky was filled is no source for another (KCLS took KCLR's, not KPLU's)
+            std::vector<Station> s2 = {mk("KAAA", 47.0, -122.0, 100, "KAAA 010235Z AUTO 20010KT 10SM 11/09 A2952"),
+                                       mk("KBBB", 47.0, -122.1, 100, "KBBB 010235Z AUTO 20010KT 10SM 11/09 A2952"),
+                                       mk("KCCC", 47.0, -122.6, 100, "KCCC 010235Z 20010KT 10SM FEW030CB BKN040 11/09 A2952")};
+            fillMissing(s2, 80.0);
+            CHECK(s2[1].filled.find("sky from KCCC") != std::string::npos && s2[0].filled.find("sky from KCCC") != std::string::npos);
+            CHECK(s2[0].report.clouds.size() == 2 && s2[0].report.clouds[0].kind == 0);   // the cumulonimbus stays with KCCC
+        }
         // high cloud from a manned report spreads to automatic neighbours (OVC200 at KBOS was a 6 nm circle of overcast cirrus)
         {
             auto mk = [](const char* id, double lat, double lon, double elevM, const char* raw) { Station x; x.icao = id; x.lat = lat; x.lon = lon; x.elevM = elevM; x.rawMetar = raw; parseReport(raw, x.report); return x; };
