@@ -879,6 +879,17 @@ int main() {
         CHECK(a.clouds[0].topM <= a.clouds[1].baseM - 40.0f && a.clouds[0].topM >= a.clouds[0].baseM + 40.0f);
         CHECK(a.clouds[1].topM <= a.clouds[2].baseM - 40.0f);
     }
+    // --- 5.1.14: a low layer (FEW003, 90 m over the field) keeps 150 m under the deck above it (2026-12-09 PAJN: with 40 m X-Plane merged them)
+    {
+        Station st; st.elevM = 7;
+        parseReport("PAJN 092053Z 00000KT 6SM -RA FEW003 BKN020 OVC048 03/02 A2915", st.report);
+        const XpWx a = buildXp(st, cfg, now);
+        NEAR(a.clouds[0].baseM, 7 + 300 * 0.3048, 1);
+        NEAR(a.clouds[1].baseM, 7 + 2000 * 0.3048, 1);       // reported bases stay
+        NEAR(a.clouds[2].baseM, 7 + 4800 * 0.3048, 1);
+        CHECK(a.clouds[0].topM <= a.clouds[1].baseM - 150.0f + 0.5f && a.clouds[0].topM >= a.clouds[0].baseM + 120.0f);
+        CHECK(a.clouds[1].topM <= a.clouds[2].baseM - 150.0f + 0.5f);
+    }
     // --- mist (BR) is shown by the visibility alone: no ground layer, no fog slot, and the deck keeps slot 0
     {
         Station st; st.elevM = 400;

@@ -38,6 +38,7 @@ int XPluginStart(char*, char*, char*);
 int XPluginEnable(void);
 void XPluginDisable(void);
 void XPluginStop(void);
+void XPluginReceiveMessage(int, int, void*);
 }
 
 static int g_fail = 0;
@@ -1533,8 +1534,12 @@ static int runEdges() {
     std::printf("[edges] after X-Plane changed it back 7 times: base %.1f hPa\n", g_baseSlp / 100.0);
     size_t fights = 0;
     for (size_t at = all.find("was changed to 1000.0 hPa after WXPlane set it"); at != std::string::npos; at = all.find("was changed to 1000.0 hPa after WXPlane set it", at + 1)) ++fights;
-    CHECK(fights == 6 && all.find("(6 times this session: left after this)") != std::string::npos);
+    CHECK(fights == 6 && all.find("(6 times this flight: left until the aircraft is moved or a new flight is loaded)") != std::string::npos);
     CHECK(g_baseSlp == 100000.0f);   // the 7th time it is left
+    XPluginReceiveMessage(0, 103, nullptr);   // 5.1.14: a new flight (XPLM_MSG_AIRPORT_LOADED) starts the count again
+    g_baseSlp = 100000.0f; update(9);
+    std::printf("[edges] after a new flight: base %.1f hPa\n", g_baseSlp / 100.0);
+    CHECK(g_baseSlp > 101000.0f && g_baseSlp < 102500.0f);
     XPluginDisable();
     std::printf("[edges] switched off: base %.1f hPa\n", g_baseSlp / 100.0);
     CHECK(g_baseSlp == 99500.0f);   // the preset's own value back

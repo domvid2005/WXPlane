@@ -1,5 +1,9 @@
 # WXPlane changelog
 
+## 5.1.14
+- A low cloud layer no longer swallows the deck above it: a layer based less than about 300 ft above the field (FEW003, say) kept only 40 m (130 ft) between its top and the next deck's base, and X-Plane merged two layers that close into one thinner layer, so a reported broken deck went missing over the airport. Only ground fog and 100 ft ceilings keep the 40 m gap now; every other layer keeps 150 m (500 ft) under the next one, as it already did higher up. Reported bases stay where they are
+- X-Plane puts its own base sea-level pressure back to standard at every new flight. WXPlane set it again at most 6 times a session and then left it, which could run out after a few flights; the 6 now count per flight (moving the aircraft or loading a new flight starts again)
+
 ## 5.1.13
 - No more holes in the cloud around an airport whose cloud sensor is out: an automatic station that sends no sky at all (no cloud group and no CLR; one reported rain with no cloud) was read as a clear sky, and cut a hole into the overcast all around it whose edges stood as walls of the deck's whole depth, along straight lines. A report with no sky now takes the clouds of the nearest airport that reported some, at the same height above sea level (without its cumulonimbus or towering cumulus); the station's Completed note says "sky from ..."
 

@@ -1034,7 +1034,7 @@ void matchEmptyLayers(std::vector<Todo>& todo) {
             for (int m = k + 1; m < K; ++m) if (isReal[i][m]) { up = m; break; }
             if (up < 0) continue;
             if (L[up].alt_base <= L[k].alt_base) continue;
-            float gap = (L[k].alt_base - (float)todo[i].rec.elev < 100.0f) ? 40.0f : 150.0f, minThick = 120.0f;
+            float gap = (L[k].alt_base - (float)todo[i].rec.elev < 45.0f) ? 40.0f : 150.0f, minThick = 120.0f;   // 40 m only for ground fog and 100 ft ceilings (see buildXp)
             const float space = L[up].alt_base - L[k].alt_base;   // close decks share the space (as in buildXp): bases never move
             if (gap > 100.0f && space < minThick + gap) { gap = std::max(40.0f, 0.4f * space); minThick = std::max(40.0f, space - gap); }
             const float limit = L[up].alt_base - gap;
@@ -3348,6 +3348,7 @@ struct RegionSaved {
     float slpPa = 0;
 };
 RegionSaved g_regionSaved;
+static int g_slpFights = 0;   // times X-Plane put its base sea-level pressure back after WXPlane wrote it, this flight
 bool g_rwHaveW = false, g_rwHaveT = false, g_rwHaveTro = false;
 std::time_t g_rwLast = 0;
 
@@ -3436,7 +3437,7 @@ void baseSteady() {
     // minutes. With the base at WXPlane's own value there is nothing different to blend in. Put back when WXPlane is switched off.
     if (g_cfg.xpBasePressure) {
         static XPLMDataRef drSlp = XPLMFindDataRef("sim/weather/region/sealevel_pressure_pas");
-        static int slpFights = 0;          // X-Plane changed it back after a write: after 6 times it is left
+        int& slpFights = g_slpFights;      // X-Plane changed it back after a write: after 6 times it is left until the next flight
         static float wrote = 0.0f;
         static bool reported = false;
         double fs;
@@ -3453,7 +3454,7 @@ void baseSteady() {
                 } else if (wrote > 0.0f && std::fabs(cur - wrote) > 50.0f) {
                     ++slpFights;
                     logf("X-Plane's own base sea-level pressure was changed to %.1f hPa after WXPlane set it: set to %.1f hPa again%s", cur / 100.0, want / 100.0,
-                         slpFights >= 6 ? " (6 times this session: left after this)" : "");
+                         slpFights >= 6 ? " (6 times this flight: left until the aircraft is moved or a new flight is loaded)" : "");
                 }
                 XPLMSetDataf(drSlp, want);
                 wrote = want;
@@ -3989,6 +3990,7 @@ void loadTick(bool staged) {
         const double gapS = std::max(0.25, std::chrono::duration<double>(now - pAt).count()), jumpNm = valid ? wx::distNm(lat, lon, pLat, pLon) : 0.0;
         if (valid && (pLat != 0 || pLon != 0) && g_firstApplyDone && jumpNm > 20.0 && jumpNm / (gapS / 3600.0) > 2500.0) {
             logf("the aircraft jumped %.0f nm: new weather for the new place", jumpNm);
+            g_slpFights = 0;   // 5.1.14: X-Plane puts its base pressure back to 1013.6 hPa at every new flight; 6 a session ran out on the 4th flight (2026-12-09)
             g_load.start("New location");
             g_loadFetchIssued = false;
             g_manualRefresh = true; g_reenable = true;   // download now (not held), and fade in
@@ -4838,6 +4840,7 @@ PLUGIN_API void XPluginDisable(void) {
 #define XPLM_MSG_PLANE_LOADED 102
 #endif
 PLUGIN_API void XPluginReceiveMessage(XPLMPluginID, int msg, void* param) {
+    if (msg == 103 /* XPLM_MSG_AIRPORT_LOADED: a new flight */) g_slpFights = 0;
 #ifndef WX_HARNESS
     if (msg == XPLM_MSG_PLANE_LOADED && (intptr_t)param == 0) wx::xpui::tabletPlaneLoaded();   // the AviTab tab keeps drawing over AviTab
     // XPTablet (or any plugin) asking for the weather window's contents on a screen of its own: see embed.h
