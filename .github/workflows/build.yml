@@ -17,7 +17,8 @@ jobs:
         shell: bash
         run: |
           curl -fsSL "$SDK_URL" -o sdk.zip
-          unzip -q sdk.zip -d sdk
+          # cmake extracts zips on every runner (2026-12-11: the windows-2022 image no longer has unzip)
+          mkdir -p sdk && (cd sdk && cmake -E tar xf ../sdk.zip)
           echo "SDK_DIR=$(find "$PWD/sdk" -type d -name CHeaders -exec dirname {} \; | head -1)" >> "$GITHUB_ENV"
       - name: Linux deps
         if: runner.os == 'Linux'
