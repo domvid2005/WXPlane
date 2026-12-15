@@ -1,6 +1,9 @@
 # WXPlane changelog
 
 ## 5.1.14
+- Crash while loading with X-Plane 12.4.5 (and possible random crashes): WXPlane's start-up update check wrote its line to X-Plane's log from its own background thread. X-Plane accepts plugin calls only from its main thread, and since 12.4.5 this could crash X-Plane before the cockpit came up. Every line WXPlane logs from a background thread now waits and is written from the main thread
+- Two safeguards for the weather handed to X-Plane: a record with a value that is not a number, or a position off the globe, is never sent (it is logged instead, so it can be fixed), and a record that moves to a new position has its old one removed from X-Plane first, so none can be left behind over a long flight
+- The °C / °F and °T / °M switches are saved in WXPlane.cfg (temp_unit, wind_reference) and kept from one session to the next. The small box next to Temp / Dew on the airport card now shows the unit in use, like the other switches (it showed the other one, so with Celsius set it read °F)
 - A low cloud layer no longer swallows the deck above it: a layer based less than about 300 ft above the field (FEW003, say) kept only 40 m (130 ft) between its top and the next deck's base, and X-Plane merged two layers that close into one thinner layer, so a reported broken deck went missing over the airport. Only ground fog and 100 ft ceilings keep the 40 m gap now; every other layer keeps 150 m (500 ft) under the next one, as it already did higher up. Reported bases stay where they are
 - X-Plane puts its own base sea-level pressure back to standard at every new flight. WXPlane set it again at most 6 times a session and then left it, which could run out after a few flights; the 6 now count per flight (moving the aircraft or loading a new flight starts again)
 

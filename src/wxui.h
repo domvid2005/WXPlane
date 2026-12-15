@@ -107,6 +107,7 @@ struct UiActions {
     double maxTurb = 1.0;
     bool wsOddsChanged = false, wsOddsReleased = false;   // the windshear odds slider (Turbulence tab)
     double wsOdds = 1.0;
+    bool unitsChanged = false, tempF = false, windMag = false;   // 5.1.14: the unit switches, saved in WXPlane.cfg
     bool cloudBrightChanged = false, cloudBrightReleased = false;   // 5.1.10: the cloud brightness slider (Settings tab)
     double cloudBright = 1.0;
     bool popOut = false;                // move the window to its own OS window (or back)

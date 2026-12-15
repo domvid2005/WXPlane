@@ -438,6 +438,11 @@ int main() {
             Config lo; loadConfig(fn, lo); CHECK(lo.localWeatherNm == 0 && lo.cloudBrightness == 1.0);   // no darker than X-Plane's own
             Config w2; w2.localWeatherNm = 20; w2.cloudBrightness = 1.35; saveConfig(fn, w2);
             Config back2; loadConfig(fn, back2); CHECK(back2.localWeatherNm == 20 && std::fabs(back2.cloudBrightness - 1.35) < 1e-9);
+            // 5.1.14: the unit switches are kept (Celsius and true by default)
+            Config d2; CHECK(!d2.tempFahrenheit && !d2.windMagnetic);
+            Config w3; w3.tempFahrenheit = true; w3.windMagnetic = true; saveConfig(fn, w3);
+            Config back3; loadConfig(fn, back3); CHECK(back3.tempFahrenheit && back3.windMagnetic);
+            Config w4; saveConfig(fn, w4); Config back4; loadConfig(fn, back4); CHECK(!back4.tempFahrenheit && !back4.windMagnetic);
         }
         { Config r26; FILE* f = std::fopen(fn, "w"); std::fputs("config_version = 26\nregion_winds = 0\n", f); std::fclose(f); loadConfig(fn, r26); CHECK(!r26.regionWinds); }
         CHECK(v6.lowCloudType == 2.0 && v6.stationRadiusFactor == 0.49 && v6.fillRadiusFactor == 1.0 && v6.radarMinutes == 5 && v6.searchNm == 80);   // stale cloud settings from earlier builds reset once

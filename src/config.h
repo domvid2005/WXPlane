@@ -19,6 +19,8 @@ struct Config {
     double naturalDryMaxNm = 12;  // 5.1.11: dry squares of the radar's natural picture wider than this are split (0 = keep 24 nm squares)
     double naturalDryOverlap = 0.9; // 5.1.11: a dry square's record radius as a share of its side, 0.9-1.5 (0.9 as rain squares; more overlap made walls in the harness)
     bool stormSkirt = true;       // 5.1.11: a ring of lower towering cumulus around thunderstorm cores that stand alone (no vertical walls)
+    bool tempFahrenheit = false;  // 5.1.14: the window's °C / °F switch (temp_unit = C or F)
+    bool windMagnetic = false;    // 5.1.14: the window's °T / °M switch for airport winds (wind_reference = true or magnetic)
     bool dumpRecords = false;     // 5.1.11: write every record of each update to Output/preferences/WXPlane-records.csv
     bool xpBasePressure = true;   // 5.1.9: X-Plane's own base sea-level pressure set to WXPlane's at the aircraft (it shows through while X-Plane fades records in)
     bool stormSupport = true;     // 5.1.8: a thunderstorm from the radar needs a report, the model or a high echo top to agree (confirmConvection)

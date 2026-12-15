@@ -40,6 +40,7 @@ void XPluginDisable(void);
 void XPluginStop(void);
 void XPluginReceiveMessage(int, int, void*);
 }
+void wxHarnessLog(bool worker, const char* text);
 
 static int g_fail = 0;
 #define CHECK(c) do { if (!(c)) { ++g_fail; std::printf("  FAIL line %d: %s\n", __LINE__, #c); } } while (0)
@@ -108,7 +109,9 @@ static std::string g_logAll;
 static int g_regenCalls = 0;
 XPLMCommandRef XPLMFindCommand(const char* n) { return std::strcmp(n, "sim/operation/regen_weather") == 0 ? (void*)0x77 : nullptr; }
 void XPLMCommandOnce(XPLMCommandRef r) { if (r == (void*)0x77) ++g_regenCalls; }
-void XPLMDebugString(const char* s) { std::printf("  log: %s", s); g_logAll += s; }
+static std::thread::id g_harnessMain = std::this_thread::get_id();
+static int g_offThreadXplm = 0;   // 5.1.14: X-Plane may only be called from its main thread
+void XPLMDebugString(const char* s) { if (std::this_thread::get_id() != g_harnessMain) ++g_offThreadXplm; std::printf("  log: %s", s); g_logAll += s; }
 // Where the harness keeps its X-Plane preferences and WXPlane.cfg: HARNESS_DIR, or a fresh folder of its own (so scenarios can run
 // side by side, as ctest -j does), and where its recorded data is (tests/data/harness, or WX_HARNESS_DATA)
 static const std::string& harnessDir() {
@@ -185,7 +188,8 @@ static std::string recKey(double la, double lo) { char b[64]; std::snprintf(b, s
 static size_t g_batchStart = 0, g_maxBatch = 0;
 static bool g_sawImmediate = false, g_sawFullWipe = false;
 void XPLMBeginWeatherUpdate(void) { ++g_begin; g_batchStart = g_calls.size(); g_batchSet.clear(); }
-void XPLMEndWeatherUpdate(int incr, int imm) { ++g_end; g_lastIncr = incr; g_lastImm = imm; g_maxBatch = std::max(g_maxBatch, g_calls.size() - g_batchStart); if (imm && incr) g_sawImmediate = true; if (!incr) { g_sawFullWipe = true; g_active = g_batchSet; } }
+static void auditBatch();
+void XPLMEndWeatherUpdate(int incr, int imm) { ++g_end; g_lastIncr = incr; g_lastImm = imm; g_maxBatch = std::max(g_maxBatch, g_calls.size() - g_batchStart); if (imm && incr) g_sawImmediate = true; if (!incr) { g_sawFullWipe = true; g_active = g_batchSet; } auditBatch(); }
 static int g_erases = 0;
 
 // 5.1.9: on the ground at an airport, the altimeter setting that makes the altimeter read the field elevation, from the record X-Plane holds
@@ -222,8 +226,35 @@ static void slowSet() {   // HARNESS_SLOW_SET=1: each record costs 0.2 ms, like 
     auto t = std::chrono::steady_clock::now() + std::chrono::microseconds(200);
     while (std::chrono::steady_clock::now() < t) {}
 }
-void XPLMSetWeatherAtLocation(double la, double lo, double el, XPLMWeatherInfo_t* i) { slowSet(); g_calls.push_back({"loc", false, *i, la, lo, el}); g_active[recKey(la, lo)] = g_calls.back(); g_batchSet[recKey(la, lo)] = g_calls.back(); }
-void XPLMSetWeatherAtAirport(const char* id, XPLMWeatherInfo_t* i) { slowSet(); if (std::strcmp(id, "KICT") == 0) { g_lastSentVis = i->visibility; g_lastSentInfo = *i; } g_calls.push_back({id, true, *i, 0, 0, 0}); }
+// ---- audit of everything handed to X-Plane (2026-12-14: CTDs in X-Plane's weather worker, a recursion that never ended) ----
+static int g_auditBad = 0, g_auditClose = 0; static size_t g_auditMaxActive = 0; static double g_auditMinNm = 1e9; static std::string g_auditFirst;
+static void auditInfo(const char* where, double la, double lo, const XPLMWeatherInfo_t& w) {
+    std::string why;
+    auto f = [&](const char* n, double v) { if (!std::isfinite(v) && why.empty()) why = std::string(n) + " not finite"; };
+    f("lat", la); f("lon", lo); f("radius", w.radius_nm); f("vis", w.visibility); f("precip", w.precip_rate); f("p_sl", w.pressure_sl); f("p_alt", w.pressure_alt);
+    f("temp", w.temperature_alt); f("dewp", w.dewpoint_alt); f("maxalt", w.max_altitude_msl_ft); f("tropo", w.troposphere_alt); f("tropoT", w.troposphere_temp);
+    for (int k = 0; k < XPLM_NUM_CLOUD_LAYERS; ++k) { f("cl.type", w.cloud_layers[k].cloud_type); f("cl.cov", w.cloud_layers[k].coverage); f("cl.base", w.cloud_layers[k].alt_base); f("cl.top", w.cloud_layers[k].alt_top); }
+    for (int k = 0; k < XPLM_NUM_WIND_LAYERS; ++k) { f("w.alt", w.wind_layers[k].alt_msl); f("w.spd", w.wind_layers[k].speed); f("w.dir", w.wind_layers[k].direction); f("w.gust", w.wind_layers[k].gust_speed); f("w.shear", w.wind_layers[k].shear); f("w.turb", w.wind_layers[k].turbulence); }
+    for (int k = 0; k < XPLM_NUM_TEMPERATURE_LAYERS; ++k) { f("t", w.temp_layers[k]); f("td", w.dewp_layers[k]); }
+    if (why.empty() && (la < -90 || la > 90 || lo < -180 || lo > 180)) why = "position out of range";
+    if (why.empty() && !(w.radius_nm > 0.0f)) why = "radius not above 0";
+    for (int k = 0; why.empty() && k < XPLM_NUM_CLOUD_LAYERS; ++k) { const auto& c = w.cloud_layers[k]; if (c.coverage > 0 && !(c.alt_top > c.alt_base)) why = "cloud top not above base"; }
+    if (!why.empty()) { if (g_auditFirst.empty()) { char b[200]; std::snprintf(b, sizeof b, "%s %.4f,%.4f: %s", where, la, lo, why.c_str()); g_auditFirst = b; } ++g_auditBad; }
+}
+static void auditBatch() {
+    g_auditMaxActive = std::max(g_auditMaxActive, g_active.size());
+    for (const auto& n : g_batchSet)
+        for (const auto& o : g_active) {
+            if (n.first == o.first) continue;
+            const double d = wx::distNm(n.second.lat, n.second.lon, o.second.lat, o.second.lon);
+            g_auditMinNm = std::min(g_auditMinNm, d);
+            if (d < 0.05) ++g_auditClose;
+        }
+}
+static struct AuditReport { ~AuditReport() { if (g_offThreadXplm) { std::printf("[audit] X-Plane called from another thread %d time(s)\n", g_offThreadXplm); std::fflush(stdout); } if (g_auditMaxActive || g_auditBad) std::printf("[audit] records: at most %zu location records at once, closest pair %.3f nm, %d pair(s) under 0.05 nm, %d bad record(s)%s%s\n",
+    g_auditMaxActive, g_auditMinNm, g_auditClose, g_auditBad, g_auditFirst.empty() ? "" : " - first: ", g_auditFirst.c_str()); } } g_auditReport;
+void XPLMSetWeatherAtLocation(double la, double lo, double el, XPLMWeatherInfo_t* i) { auditInfo("loc", la, lo, *i); slowSet(); g_calls.push_back({"loc", false, *i, la, lo, el}); g_active[recKey(la, lo)] = g_calls.back(); g_batchSet[recKey(la, lo)] = g_calls.back(); }
+void XPLMSetWeatherAtAirport(const char* id, XPLMWeatherInfo_t* i) { auditInfo(id, 0, 0, *i); slowSet(); if (std::strcmp(id, "KICT") == 0) { g_lastSentVis = i->visibility; g_lastSentInfo = *i; } g_calls.push_back({id, true, *i, 0, 0, 0}); }
 
 
 // ---------------- mock window / drawing ----------------
@@ -1536,6 +1567,15 @@ static int runEdges() {
     for (size_t at = all.find("was changed to 1000.0 hPa after WXPlane set it"); at != std::string::npos; at = all.find("was changed to 1000.0 hPa after WXPlane set it", at + 1)) ++fights;
     CHECK(fights == 6 && all.find("(6 times this flight: left until the aircraft is moved or a new flight is loaded)") != std::string::npos);
     CHECK(g_baseSlp == 100000.0f);   // the 7th time it is left
+    {   // 5.1.14: a line logged on another thread reaches X-Plane only from the main thread, in order
+        g_logAll.clear();
+        wxHarnessLog(true, "from a worker thread");
+        CHECK(g_offThreadXplm == 0 && g_logAll.find("from a worker thread") == std::string::npos);
+        wxHarnessLog(false, "from the main thread");
+        const size_t w = g_logAll.find("from a worker thread"), m = g_logAll.find("from the main thread");
+        std::printf("[edges] worker line written from the main thread: %s\n", w != std::string::npos && w < m ? "yes" : "no");
+        CHECK(g_offThreadXplm == 0 && w != std::string::npos && m != std::string::npos && w < m);
+    }
     XPluginReceiveMessage(0, 103, nullptr);   // 5.1.14: a new flight (XPLM_MSG_AIRPORT_LOADED) starts the count again
     g_baseSlp = 100000.0f; update(9);
     std::printf("[edges] after a new flight: base %.1f hPa\n", g_baseSlp / 100.0);

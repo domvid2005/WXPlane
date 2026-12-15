@@ -168,6 +168,20 @@ bool logIsDetail(const char* s) {
     return false;
 }
 
+// 5.1.14: X-Plane may be called from its main thread only. logf was also used by the update check's own thread (at start-up), and
+// that thread's XPLMDebugString went straight into X-Plane: X-Plane 12.4.4 enforces the main thread in its API, and since 12.4.5
+// customers had X-Plane crash while loading, before the cockpit came up (forum, 2026-12-13), with a stack overflow in X-Plane's
+// error handling on a worker thread in the crash dumps. A line from any other thread now waits in a queue, and the flight loop
+// writes it.
+std::thread::id g_mainThread;
+std::mutex g_logQMx;
+std::vector<std::string> g_logQ;
+void flushLogQueue() {
+    if (std::this_thread::get_id() != g_mainThread) return;
+    std::vector<std::string> q;
+    { std::lock_guard<std::mutex> l(g_logQMx); q.swap(g_logQ); }
+    for (const auto& line : q) XPLMDebugString(line.c_str());
+}
 void logf(const char* fmt, ...) {
     char buf[512];
     va_list ap;
@@ -176,6 +190,12 @@ void logf(const char* fmt, ...) {
     va_end(ap);
     if (!g_cfg.detailedLog && logIsDetail(buf)) return;
     std::string line = std::string("[WXPlane] ") + buf + "\n";
+    if (std::this_thread::get_id() != g_mainThread) {
+        std::lock_guard<std::mutex> l(g_logQMx);
+        if (g_logQ.size() < 200) g_logQ.push_back(std::move(line));
+        return;
+    }
+    flushLogQueue();   // anything a worker logged first stays in order
     XPLMDebugString(line.c_str());
 }
 
@@ -1171,6 +1191,23 @@ void matchEmptyLayers(std::vector<Todo>& todo) {
         }
 }
 
+// 5.1.14: nothing that is not a number, and no position off the globe, ever reaches X-Plane (a weather record X-Plane cannot place
+// can send its own sorting of the records round in circles). Such a record is not sent (the one X-Plane has stays) and is logged.
+bool recSane(const Rec& r, const XPLMWeatherInfo_t& w, std::string& why) {
+    auto bad = [&](const char* n, double v) { if (!std::isfinite(v) && why.empty()) why = std::string(n) + " is not a number"; };
+    if (!r.airport) { bad("latitude", r.lat); bad("longitude", r.lon); bad("elevation", r.elev); }
+    bad("radius", w.radius_nm); bad("visibility", w.visibility); bad("precipitation", w.precip_rate); bad("sea-level pressure", w.pressure_sl);
+    bad("QNH", w.pressure_alt); bad("temperature", w.temperature_alt); bad("dew point", w.dewpoint_alt); bad("top altitude", w.max_altitude_msl_ft);
+    bad("tropopause", w.troposphere_alt); bad("tropopause temperature", w.troposphere_temp); bad("thermals", w.thermal_climb); bad("waves", w.wave_height);
+    for (int k = 0; k < XPLM_NUM_CLOUD_LAYERS; ++k) { const auto& c = w.cloud_layers[k]; bad("cloud type", c.cloud_type); bad("cloud cover", c.coverage); bad("cloud base", c.alt_base); bad("cloud top", c.alt_top); }
+    for (int k = 0; k < XPLM_NUM_WIND_LAYERS; ++k) { const auto& x = w.wind_layers[k]; bad("wind height", x.alt_msl); bad("wind speed", x.speed); bad("wind direction", x.direction); bad("gust", x.gust_speed); bad("shear", x.shear); bad("turbulence", x.turbulence); }
+    for (int k = 0; k < XPLM_NUM_TEMPERATURE_LAYERS; ++k) { bad("temperature aloft", w.temp_layers[k]); bad("dew point aloft", w.dewp_layers[k]); }
+    if (why.empty() && !r.airport && (r.lat < -90.0 || r.lat > 90.0 || r.lon < -180.0 || r.lon > 180.0)) why = "position off the globe";
+    if (why.empty() && !(w.radius_nm > 0.0f)) why = "radius not above 0";
+    return why.empty();
+}
+size_t g_insaneRecs = 0;
+size_t g_movedRecs = 0;   // records whose key moved to a new position (their old one erased first), this session
 void sendRec(Todo& t) {
     // The altimeter read below sea level at KSLC with the ATIS setting dialled in: X-Plane took our QNH in pressure_alt as the pressure at
     // the station's elevation (1016 hPa at 4227 ft instead of at sea level), about 4,000 ft of error in the mountains and a different error
@@ -1180,6 +1217,22 @@ void sendRec(Todo& t) {
     // 5.1.5: pressure_sl of the record holds the sea-level pressure X-Plane needs for that QNH (smoothPressure); without one, the QNH itself.
     if (g_cfg.qnhAsSeaLevel && sendInfo.pressure_alt > 0) { if (!(sendInfo.pressure_sl > 0)) sendInfo.pressure_sl = sendInfo.pressure_alt; sendInfo.pressure_alt = 0.0f; }
     else if (!g_cfg.qnhAsSeaLevel) sendInfo.pressure_sl = 0.0f;
+    {
+        std::string why;
+        if (!recSane(t.rec, sendInfo, why)) {
+            if (g_insaneRecs++ < 5) logf("record %s not sent to X-Plane: %s (a bug in WXPlane: please send this log)", t.key.c_str(), why.c_str());
+            return;
+        }
+    }
+    // 5.1.14: a record that moved. X-Plane knows a location record by its position alone, so setting a key's record at a new
+    // position used to leave its old one in X-Plane for good (nothing ever erased it): over a long flight those piled up.
+    if (!t.rec.airport) {
+        auto old = g_recs.find(t.key);
+        if (old != g_recs.end() && !old->second.airport && (old->second.lat != t.rec.lat || old->second.lon != t.rec.lon)) {
+            XPLMEraseWeatherAtLocation(old->second.lat, old->second.lon);
+            ++g_movedRecs;
+        }
+    }
     if (t.rec.airport) XPLMSetWeatherAtAirport(t.rec.icao.c_str(), &sendInfo);
     // X-Plane calibrates a location record's QNH at the ground altitude passed here. Gap-fill and radar records used to pass the nearest
     // station's elevation, which jumps by thousands of feet between neighbouring tiles in the mountains; with one smooth QNH field that
@@ -2383,7 +2436,11 @@ void flushPending() {
     const double msSets = std::chrono::duration<double, std::milli>(tSets - t0).count();
     if (ms > 20.0) logf("weather update took %.0f ms for %zu records, %zu erased (%zu still queued): %.0f ms setting records, %.0f ms in X-Plane's end of update",
                         ms, sent, erased, g_pendingTodo.size() + g_pendingGone.size(), msSets, ms - msSets);
-    if (g_pendingTodo.empty() && g_pendingGone.empty()) logf("all weather records handed to X-Plane");
+    if (g_pendingTodo.empty() && g_pendingGone.empty()) {
+        static size_t movedLogged = 0;
+        if (g_movedRecs > movedLogged) { logf("all weather records handed to X-Plane (%zu moved to a new position: the old one erased first; %zu this session)", g_movedRecs - movedLogged, g_movedRecs); movedLogged = g_movedRecs; }
+        else logf("all weather records handed to X-Plane");
+    }
     if (firstLoadBatch && g_pendingTodo.empty() && g_pendingGone.empty() && g_blend.haveStart) {
         std::memcpy(g_firstLoadSig, g_blend.startSig, sizeof g_firstLoadSig);   // checked 4 min from now (firstLoadCheckTick)
         g_firstLoadCheckAt = steadyS() + 240.0;
@@ -4017,6 +4074,7 @@ void loadTick(bool staged) {
 }
 
 float flightLoop(float, float, int, void*) {
+    flushLogQueue();
     if (!g_pluginEnabled) {
         if (g_disableErase) { g_disableErase = false; g_checkPending = false; g_watchOn = false; eraseAll(); }
         return 0.0f;   // stop calling us until the plugin is enabled again
@@ -4554,6 +4612,11 @@ void uiBuildAny(const wx::UiFonts& fonts, float w, float h, bool poppedOut, bool
     if (act.maxTurbChanged || act.maxTurbReleased) g_cfg.maxTurbulence = std::max(0.0, std::min(1.0, act.maxTurb));
     if (act.wsOddsChanged || act.wsOddsReleased) g_cfg.windshearOdds = std::max(0.0, std::min(1.0, act.wsOdds));
     if (act.wsOddsReleased) wx::saveConfig(g_cfgPath, g_cfg);
+    if (act.unitsChanged) {   // 5.1.14: the °C / °F and °T / °M switches are kept in WXPlane.cfg
+        g_cfg.tempFahrenheit = act.tempF; g_cfg.windMagnetic = act.windMag;
+        wx::saveConfig(g_cfgPath, g_cfg);
+        logf("units: temperatures in %s, airport winds in degrees %s (saved)", act.tempF ? "Fahrenheit" : "Celsius", act.windMag ? "magnetic" : "true");
+    }
     if (act.cloudBrightChanged || act.cloudBrightReleased) { g_cfg.cloudBrightness = std::max(1.0, std::min(3.0, act.cloudBright)); cloudLook(); }
     if (act.cloudBrightReleased) { wx::saveConfig(g_cfgPath, g_cfg); logf("cloud brightness: set to %.0f %% (cloud_brightness = %.2f)", (g_cfg.cloudBrightness - 1.0) * 50.0, g_cfg.cloudBrightness); }
     if (act.maxTurbReleased) {
@@ -4633,6 +4696,10 @@ void menuHandler(void*, void* item) {
 }
 
 } // namespace
+#ifdef WX_HARNESS
+// the harness checks that a line logged on another thread reaches X-Plane from the main thread only
+void wxHarnessLog(bool worker, const char* text) { if (worker) std::thread([text] { logf("%s", text); }).join(); else logf("%s", text); }
+#endif
 
 // ---- Update check (2026-11-14): once per X-Plane session, when the plugin is first enabled, the SkunkCrafts release's
 // skunkcrafts_updater.cfg is read ("version|5.1.2"); a newer version than this one gets a yellow notice over the window, with a
@@ -4675,9 +4742,11 @@ void updateCheckStart() {
 void updateCheckStop() {
     g_updCancel = true;
     if (g_updTh.joinable()) g_updTh.join();
+    flushLogQueue();
 }
 
 PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
+    g_mainThread = std::this_thread::get_id();
     std::strcpy(outName, "WXPlane");
     std::strcpy(outSig, "com.wxplane.xp12.noaa");
     std::strcpy(outDesc, "WXPlane " WX_VERSION ": live METAR/ATIS weather, GFS winds and clouds aloft, NOAA MRMS and EUMETNET OPERA radar, turbulence and windshear.");

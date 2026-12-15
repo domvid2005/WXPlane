@@ -17,6 +17,8 @@ Free. No accounts and no API keys. Windows, macOS and Linux.
 ## New in 5.1.14
 
 - **Low cloud no longer swallows the deck above it:** a low layer now keeps a clear gap under the next deck, so X-Plane doesn't merge the two and lose the reported layer.
+- **Crash fix for X-Plane 12.4.5:** WXPlane no longer writes to X-Plane's log from a background thread, which could crash X-Plane 12.4.5 while loading.
+- **Units remembered:** the °C / °F and true / magnetic switches are saved and kept between sessions.
 - **Pressure across several flights:** WXPlane keeps X-Plane's base pressure in step on every flight of a session, not just the first few.
 
 ## New in 5.1.13

@@ -670,7 +670,8 @@ void stationCard(const UiData& d, const UiFonts& f, const Station& st, bool full
             // It stands beside the label where the column has room for both. In a narrow card (a small window, XPTablet's screen)
             // it was cut off by the next column there, so it then stands after the value instead, where there is room.
             ImGui::BeginGroup();
-            const char* other = tempF() ? "°C" : "°F";
+            // 5.1.14: the box shows the unit in use (it showed the other one, which read as if °F were set); a click swaps it
+            const char* other = tempF() ? "°F" : "°C";
             const bool beside = ImGui::CalcTextSize("Temp / Dew").x + 8 + ImGui::CalcTextSize(other).x + 10 <= ImGui::GetContentRegionAvail().x;
             bool swap = false;
             muted("Temp / Dew");
@@ -3880,7 +3881,21 @@ void sideTabs(float top, float bottom, float right, float leftLimit, bool popped
     ImGui::SetCursorScreenPos(keep);
 }
 
+// 5.1.14: the unit switches come from WXPlane.cfg (temp_unit, wind_reference) and go back there when changed, so they stay as set
+// on every page and from one session to the next (forum, 2026-12-12: "selecting Celsius ... resets to Fahrenheit")
+struct UnitsKeeper {
+    UiActions& act; Units before;
+    UnitsKeeper(const UiData& d, UiActions& a) : act(a) {
+        static bool loaded = false;
+        if (!loaded && d.cfg) { g_unitsAll.tempF = d.cfg->tempFahrenheit; g_unitsAll.windMag = d.cfg->windMagnetic; loaded = true; }
+        before = g_unitsAll;
+    }
+    ~UnitsKeeper() {
+        if (g_unitsAll.tempF != before.tempF || g_unitsAll.windMag != before.windMag) { act.unitsChanged = true; act.tempF = g_unitsAll.tempF; act.windMag = g_unitsAll.windMag; }
+    }
+};
 void uiDraw(const UiData& d, const UiFonts& f, float width, float height, bool poppedOut, UiActions& act) {
+    UnitsKeeper keepUnits(d, act);
     s_drawData = &d;
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(ImVec2(width, height));
@@ -4117,6 +4132,7 @@ bool uiMapView(double& lat, double& lon, double& rangeNm, double& drawnAt) {
 
 namespace wx {
 void uiDrawTablet(const UiData& d, const UiFonts& f, float width, float height, UiActions& act) {
+    UnitsKeeper keepUnits(d, act);
     s_drawData = &d;
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(ImVec2(width, height));
