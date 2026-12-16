@@ -899,13 +899,27 @@ LocalFade fadeLocalWeather(XpWx& x, const Report& src, double elevM, double dist
         if (sh) { convective = true; continue; }
         for (const char* pc : {"RA", "DZ", "SN", "PL", "GR", "GS", "SG", "IC", "UP"}) if (tok.find(pc) != std::string::npos) steady = true;
     }
-    if (!convective || steady) return out;
     const bool obscured = src.fog || src.shallowFog || src.patchyFog || src.mist || src.haze || w.find("FU") != std::string::npos ||
                           w.find("DU") != std::string::npos || w.find("SA") != std::string::npos || w.find("VA") != std::string::npos;
-    const float p0 = x.precip, v0 = x.visM;
-    x.precip *= keep;
-    if (!obscured && x.visM < 10000.0f) x.visM = x.visM + (1.0f - keep) * (10000.0f - x.visM);
-    if (x.precip < p0 - 1e-4f || x.visM > v0 + 1.0f) ++out.showers;
+    if (convective && !steady) {
+        const float p0 = x.precip, v0 = x.visM;
+        x.precip *= keep;
+        if (!obscured && x.visM < 10000.0f) x.visM = x.visM + (1.0f - keep) * (10000.0f - x.visM);
+        if (x.precip < p0 - 1e-4f || x.visM > v0 + 1.0f) ++out.showers;
+    }
+    // 5.1.15: mist, haze, fog and smoke are local too. Up to 5.1.14 one airport's 1 mile in mist went into every gap-fill and dry
+    // record around it out to the search radius, and X-Plane drew each record's low visibility as a white haze on the ground, whose
+    // edges showed as stripes from cruise height (forum, 2026-12-16). Where the record has no rain of its own, the visibility goes back
+    // towards 10 km over the same distance as the low cloud (in proportion, 1.6 km -> 4 km halfway). It stays where the global model has
+    // cloud at the ground there too (widespread fog or low stratus).
+    if (obscured && x.precip <= 0.0f && x.visM > 0.0f && x.visM < 10000.0f) {
+        const float m = modelCoverNear((float)elevM + 50.0f);
+        const float support = std::max(0.0f, std::min(1.0f, (m - 0.3f) / 0.4f));   // model cover 30 % -> 0, 70 % or more -> all of it kept
+        const float k = keep + (1.0f - keep) * support;
+        const float v0 = x.visM;
+        if (k < 0.999f) x.visM = std::exp(k * std::log(v0) + (1.0f - k) * std::log(10000.0f));
+        if (x.visM > v0 + 1.0f) ++out.obscured;
+    }
     return out;
 }
 

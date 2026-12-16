@@ -723,6 +723,58 @@ bool sameDeck(const XPLMWeatherInfoClouds_t& x, const XPLMWeatherInfoClouds_t& y
            std::fabs(x.alt_base - y.alt_base) <= 300.0f * 0.3048f;
 }
 
+// 5.1.15: visibility smoothed across the records, so it does not step at their edges. X-Plane draws a record's low visibility as a
+// white haze on the ground, and a step between two records (an airport's circle and the area around it, or two of the radar's dry
+// squares) showed from cruise height as a straight-edged stripe (forum, 2026-12-16). Each area record without rain of its own takes
+// the Gaussian-weighted mean (sigma vis_smooth_nm, more for a big record) of the visibility of the records around it, its own
+// included, on a log scale (1 km and 9 km average to 3 km). Airport records, the records holding an airport's weather and rain
+// records keep theirs; they still count for their neighbours, so the area eases towards an airport's value. Rough-top bumps take
+// their deck record's visibility.
+int smoothVisibility(std::vector<Todo>& todo) {
+    const double sig0 = g_cfg.visSmoothNm;
+    if (!(sig0 > 0) || todo.size() < 2) return 0;
+    struct P { double lv; };   // log of the visibility (NAN: none)
+    std::vector<P> pts;
+    pts.reserve(todo.size());
+    for (const auto& t : todo) {
+        const float v = t.rec.info.visibility;
+        pts.push_back({(v > 0.0f && std::isfinite(v)) ? std::log((double)v) : NAN});
+    }
+    std::vector<float> out(todo.size(), -1.0f);
+    int changed = 0;
+    for (size_t i = 0; i < todo.size(); ++i) {
+        const auto& t = todo[i];
+        const bool station = t.rec.airport || (!t.rec.icao.empty() && t.key == t.rec.icao);   // an airport's own record (also one X-Plane does not know)
+        if (station || t.rec.kept || !t.rec.bumpOf.empty() || !t.rec.holdOf.empty() || t.rec.info.precip_rate > 0.0f || std::isnan(pts[i].lv)) continue;
+        // a big record reaches its neighbours as far as its own radius, but no further than 1.5 x vis_smooth_nm: wider, a 30 nm tile
+        // 50 nm out reached back to the airport's own low visibility (Mildura harness)
+        const double sig = std::max(sig0, std::min((double)t.rec.info.radius_nm, 1.5 * sig0)), lim = 3.0 * sig;
+        const double kx = 60.0 * std::cos(t.rec.lat * 3.14159265358979323846 / 180.0);   // nm per degree of longitude here
+        double sw = 0, sv = 0;
+        for (size_t j = 0; j < todo.size(); ++j) {
+            if (std::isnan(pts[j].lv) || !todo[j].rec.bumpOf.empty()) continue;
+            const double dx = (todo[j].rec.lon - t.rec.lon) * kx, dy = (todo[j].rec.lat - t.rec.lat) * 60.0;
+            if (std::fabs(dx) > lim || std::fabs(dy) > lim) continue;
+            const double d2 = dx * dx + dy * dy;
+            if (d2 > lim * lim) continue;
+            const double w = std::exp(-d2 / (2.0 * sig * sig));
+            sw += w; sv += w * pts[j].lv;
+        }
+        if (sw <= 0) continue;
+        const float v = (float)std::exp(sv / sw);
+        if (std::fabs(v - t.rec.info.visibility) > std::max(50.0f, 0.03f * t.rec.info.visibility)) out[i] = v;
+    }
+    for (size_t i = 0; i < todo.size(); ++i) if (out[i] > 0.0f) { todo[i].rec.info.visibility = std::max(50.0f, out[i]); ++changed; }
+    // a rough-top bump sits inside its deck record: it takes that record's visibility, or it would show as a small spot of other haze
+    std::map<std::string, size_t> indexOf;
+    for (size_t i = 0; i < todo.size(); ++i) if (todo[i].rec.bumpOf.empty()) indexOf[todo[i].key] = i;
+    for (auto& t : todo) {
+        if (t.rec.bumpOf.empty()) continue;
+        const auto it = indexOf.find(t.rec.bumpOf);
+        if (it != indexOf.end()) t.rec.info.visibility = todo[it->second].rec.info.visibility;
+    }
+    return changed;
+}
 void matchEmptyLayers(std::vector<Todo>& todo) {
     const int K = XPLM_NUM_CLOUD_LAYERS;
     const float ph = (float)g_cfg.emptyLayerCoverage;
@@ -2811,7 +2863,7 @@ void applyResult(const wx::FetchResult& res, bool fromFetch) {
     // search radius). Each record holds a smooth inverse-distance blend of the nearest stations (the closest one dominates), so
     // the weather changes gradually from airport to airport and no two stations compete over the same spot.
     int fillCount = 0, fillUnderStorm = 0;
-    int fadedLow = 0, fadedShowers = 0, fadedRecs = 0;   // 5.1.10 (local_weather_nm): low cloud and showers faded out of gap-fill records far from their airport
+    int fadedLow = 0, fadedShowers = 0, fadedVis = 0, fadedRecs = 0;   // 5.1.10 (local_weather_nm): low cloud and showers faded out of gap-fill records far from their airport
     if (g_cfg.fillGaps && g_cfg.stationRadiusAuto && !res.stations.empty()) {
         auto addGrid = [&](int cellNm, double rMin, double rMax, const char* tag) {
             const double stepLat = cellNm / 60.0;
@@ -2868,8 +2920,8 @@ void applyResult(const wx::FetchResult& res, bool fromFetch) {
                     if (x.fogLayerApplied) { x.clouds[0] = wx::XpCloud(); x.fogLayerApplied = false; }
                     {   // 5.1.10: the nearest airport's low cloud and showers only hold near it
                         const wx::LocalFade lf = wx::fadeLocalWeather(x, syn.report, nearest->elevM, nd, g_cfg.localWeatherNm);
-                        fadedLow += lf.lowLayers; fadedShowers += lf.showers;
-                        if (lf.lowLayers || lf.showers) ++fadedRecs;
+                        fadedLow += lf.lowLayers; fadedShowers += lf.showers; fadedVis += lf.obscured;
+                        if (lf.lowLayers || lf.showers || lf.obscured) ++fadedRecs;
                     }
                     valFixes += wx::validateXp(x, false, &valNote);
                     if (g_cfg.radar && res.radar.ok && res.radar.natural)
@@ -3083,8 +3135,8 @@ void applyResult(const wx::FetchResult& res, bool fromFetch) {
             x.precip = 0.0f;   // the radar shows no rain here
             {   // 5.1.11: the nearest airport's low cloud and showers only hold near it, here as in the gap-fill tiles (5.1.10)
                 const wx::LocalFade lf = wx::fadeLocalWeather(x, syn.report, nearest->elevM, nd, g_cfg.localWeatherNm);
-                fadedLow += lf.lowLayers; fadedShowers += lf.showers;
-                if (lf.lowLayers || lf.showers) ++fadedRecs;
+                fadedLow += lf.lowLayers; fadedShowers += lf.showers; fadedVis += lf.obscured;
+                if (lf.lowLayers || lf.showers || lf.obscured) ++fadedRecs;
             }
             valFixes += wx::validateXp(x, false, &valNote);
             if (x.visM < 20000.0f) x.visM = std::max(50.0f, x.visM * g_visK);
@@ -3117,6 +3169,8 @@ void applyResult(const wx::FetchResult& res, bool fromFetch) {
         const int hd = spreadHighDecks(todo, res.stations);
         if (hd > 0) logf("high cloud: %d record(s) near airports that cannot report above 12,000 ft took the high deck of airports that do, fading out over %.0f nm (high_cloud_spread_nm)", hd, g_cfg.highCloudSpreadNm);
     }
+    {   const int vs = smoothVisibility(todo);   // 5.1.15
+        if (vs > 0) logf("visibility: %d area record(s) eased towards their neighbours so it does not step at record edges (vis_smooth_nm = %.0f)", vs, g_cfg.visSmoothNm); }
     matchEmptyLayers(todo);
     smoothPressure(todo, res.stations, res.modelMsl);
     if (g_cfg.dumpRecords) dumpRecords(todo);
@@ -3224,8 +3278,8 @@ void applyResult(const wx::FetchResult& res, bool fromFetch) {
         logf("NOAA crosscheck: %d of %zu reports corrected or completed from NOAA's decoded fields, %d missing elements filled from neighbouring stations",
              res.noaaFixes, res.stations.size(), res.filledElements);
     if (fadedRecs > 0)
-        logf("local weather: %d gap-fill record(s) far from their airport with its low cloud (%d layer(s)) or shower rain (%d) faded out - "
-             "they hold near the airport only (local_weather_nm = %.0f; 0 copies them out to the search radius as before 5.1.10)", fadedRecs, fadedLow, fadedShowers, g_cfg.localWeatherNm);
+        logf("local weather: %d gap-fill record(s) far from their airport with its low cloud (%d layer(s)), shower rain (%d) or mist/haze/fog visibility (%d) faded out - "
+             "they hold near the airport only (local_weather_nm = %.0f; 0 copies them out to the search radius as before 5.1.10)", fadedRecs, fadedLow, fadedShowers, fadedVis, g_cfg.localWeatherNm);
     logf("update (+%d s after the sim started running): %zu stations, %d gap-fill records (%d left out under storms), %d storm cells, %zu changed, %zu removed%s%s", g_loopStarted ? (int)std::chrono::duration<double>(Clock::now() - g_enabledAt).count() : -1, res.stations.size(), fillCount, fillUnderStorm, stormCount, todo.size(), gone.size(), full ? " (full)" : (res.radarOnly ? " (radar only)" : ""),
          (g_pendingTodo.empty() && g_pendingGone.empty()) ? "" : " [queued, sent a few at a time]");
     if (g_cfg.radar) {

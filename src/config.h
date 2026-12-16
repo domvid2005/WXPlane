@@ -21,6 +21,7 @@ struct Config {
     bool stormSkirt = true;       // 5.1.11: a ring of lower towering cumulus around thunderstorm cores that stand alone (no vertical walls)
     bool tempFahrenheit = false;  // 5.1.14: the window's °C / °F switch (temp_unit = C or F)
     bool windMagnetic = false;    // 5.1.14: the window's °T / °M switch for airport winds (wind_reference = true or magnetic)
+    double visSmoothNm = 10;      // 5.1.15: area records' visibility eased towards their neighbours' (Gaussian sigma, nm; 0 = off)
     bool dumpRecords = false;     // 5.1.11: write every record of each update to Output/preferences/WXPlane-records.csv
     bool xpBasePressure = true;   // 5.1.9: X-Plane's own base sea-level pressure set to WXPlane's at the aircraft (it shows through while X-Plane fades records in)
     bool stormSupport = true;     // 5.1.8: a thunderstorm from the radar needs a report, the model or a high echo top to agree (confirmConvection)

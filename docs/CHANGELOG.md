@@ -1,5 +1,9 @@
 # WXPlane changelog
 
+## 5.1.15
+- No more stripes of fog on the ground seen from cruise height: an airport's mist, haze or fog went into every area record around it out to the search radius, and X-Plane drew each record's low visibility as a white haze on the ground whose edges showed as straight stripes. Mist, haze, fog and smoke now stay near their airport like low cloud and showers (5.1.10): the visibility goes back towards 10 km between 15 and 45 nm from the airport, except where the global model has cloud at the ground there too (widespread fog or low stratus), and except where the record has rain of its own (local_weather_nm)
+- Visibility eases from one area record to the next instead of stepping at their edges: each area record without rain takes a weighted mean of the visibility around it (on a log scale). Airports keep exactly what they report, and the area around them eases towards it (vis_smooth_nm, 10 nm; 0 brings back 5.1.14)
+
 ## 5.1.14
 - Crash while loading with X-Plane 12.4.5 (and possible random crashes): WXPlane's start-up update check wrote its line to X-Plane's log from its own background thread. X-Plane accepts plugin calls only from its main thread, and since 12.4.5 this could crash X-Plane before the cockpit came up. Every line WXPlane logs from a background thread now waits and is written from the main thread
 - Two safeguards for the weather handed to X-Plane: a record with a value that is not a number, or a position off the globe, is never sent (it is logged instead, so it can be fixed), and a record that moves to a new position has its old one removed from X-Plane first, so none can be left behind over a long flight

@@ -1,5 +1,5 @@
 ================================================================================
-  WXPlane 5.1.14 for X-Plane 12  -  User Manual
+  WXPlane 5.1.15 for X-Plane 12  -  User Manual
 ================================================================================
 
 WXPlane replaces X-Plane 12's weather with live, real-world data: airport
@@ -382,6 +382,9 @@ SETTINGS
                                        (the °C / °F switches, saved here)
       wind_reference            (true) airport winds in the window: true or
                                        magnetic (the °T / °M switches)
+      vis_smooth_nm             (10)   area records' visibility eases towards
+                                       the records around them, so it does
+                                       not step at their edges (0 = off)
       dump_records              (0)    write every weather record sent to
                                        X-Plane to WXPlane-records.csv next
                                        to WXPlane.cfg (for troubleshooting)

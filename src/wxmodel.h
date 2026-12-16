@@ -149,10 +149,12 @@ Station blendAt(const std::vector<Station>& stations, double lat, double lon);
 //  - low cloud, base under 1,000 ft above the airport (scud under a shower, a local stratus patch): kept far out only as far as the global
 //    model has cloud at that height there (x.modelProfM), so a widespread low overcast stays;
 //  - shower and thunderstorm rain (SH, TS, VCSH) and the visibility they bring: rain fades to none, and the visibility goes up to 10 km,
-//    unless the report also has steady precipitation or mist, haze, fog, smoke, dust or sand (those are not local).
+//    unless the report also has steady precipitation or mist, haze, fog, smoke, dust or sand;
+//  - (5.1.15) mist, haze, fog, smoke, dust or sand, where the record has no rain: the visibility goes back towards 10 km (log-scaled),
+//    kept as far as the global model has cloud at the ground there (widespread fog or low stratus).
 // 2026-11-27, Mildura (YMIA, the only airport within 120 nm): "+SHRA SCT004" with 1200 m was copied into every gap-fill record out to
 // 120 nm, and a customer saw ribbons of cloud along the ground. Returns what it changed (for the log).
-struct LocalFade { int lowLayers = 0, showers = 0; };
+struct LocalFade { int lowLayers = 0, showers = 0, obscured = 0; };   // obscured (5.1.15): records whose mist/haze/fog visibility went back up
 LocalFade fadeLocalWeather(XpWx& x, const Report& src, double elevM, double distNm, double startNm);
 
 } // namespace wx

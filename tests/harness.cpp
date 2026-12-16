@@ -321,6 +321,7 @@ static bool g_skirt = false;   // HARNESS_SKIRT (5.1.11): the 50 dBZ block over 
 static bool g_jet = false;         // HARNESS_JET: open water under a jet stream, the tropopause low north of 42.5 N and high south of it
 static bool g_sparse = false;
 static bool g_mildura = false;
+static bool g_mist = false;      // HARNESS_MIST (5.1.15): the Florida airports, with KBCT, KFXE and KPBI in mist (1-2SM BR) and the rest at 10 miles
 static bool g_florida = false;   // HARNESS_HIGHDECK (5.1.11): KFLL reports SCT160 BKN210, the airports around it nothing above 12,000 ft   // HARNESS_MILDURA (5.1.10): YMIA the only airport, "+SHRA SCT004 BKN013 BKN019", 1200 m
 static std::string g_cwidAlt = "3036";   // CWID's altimeter setting: wrong by about 15 hPa; HARNESS_APPROACH_GRADIENT: 3012, a real gradient across the area   // HARNESS_SPARSE: Yellowknife, the other airports 74-110 nm away, one of them with a wrong altimeter setting
 static bool g_highField = false;   // HARNESS_HIGHFIELD: four fields around Denver, 1,500-1,800 m high, 15-20 C colder than standard
@@ -579,10 +580,10 @@ CURLcode curl_easy_perform(CURL* c) {
     if (g_florida && e->url.find("aviationweather.gov/api/data/metar?bbox") != std::string::npos) {
         static std::string b;
         b = "[{\"icaoId\":\"KFLL\",\"lat\":26.0726,\"lon\":-80.1527,\"elev\":3,\"rawOb\":\"KFLL " + utcStamp(20) + " 16007KT 10SM FEW021 SCT160 BKN210 28/23 A2998\"},"
-            "{\"icaoId\":\"KFXE\",\"lat\":26.1973,\"lon\":-80.1707,\"elev\":4,\"rawOb\":\"KFXE " + utcStamp(20) + " 15008KT 10SM FEW025 28/22 A2998\"},"
+            "{\"icaoId\":\"KFXE\",\"lat\":26.1973,\"lon\":-80.1707,\"elev\":4,\"rawOb\":\"KFXE " + utcStamp(20) + (g_mist ? " 15008KT 2SM BR FEW025 24/23 A2998\"}," : " 15008KT 10SM FEW025 28/22 A2998\"},") +
             "{\"icaoId\":\"KHWO\",\"lat\":26.0012,\"lon\":-80.2407,\"elev\":3,\"rawOb\":\"KHWO " + utcStamp(20) + " 16006KT 10SM FEW020 28/23 A2998\"},"
-            "{\"icaoId\":\"KBCT\",\"lat\":26.3785,\"lon\":-80.1077,\"elev\":4,\"rawOb\":\"KBCT " + utcStamp(20) + " 15008KT 10SM SCT025 28/22 A2998\"},"
-            "{\"icaoId\":\"KPBI\",\"lat\":26.6832,\"lon\":-80.0956,\"elev\":6,\"rawOb\":\"KPBI " + utcStamp(20) + " 14009KT 10SM FEW030 27/22 A2998\"},"
+            "{\"icaoId\":\"KBCT\",\"lat\":26.3785,\"lon\":-80.1077,\"elev\":4,\"rawOb\":\"KBCT " + utcStamp(20) + (g_mist ? " 15008KT 1SM BR SCT025 24/23 A2998\"}," : " 15008KT 10SM SCT025 28/22 A2998\"},") +
+            "{\"icaoId\":\"KPBI\",\"lat\":26.6832,\"lon\":-80.0956,\"elev\":6,\"rawOb\":\"KPBI " + utcStamp(20) + (g_mist ? " 14009KT 1 1/2SM BR FEW030 24/23 A2998\"}," : " 14009KT 10SM FEW030 27/22 A2998\"},") +
             "{\"icaoId\":\"KFPR\",\"lat\":27.4951,\"lon\":-80.3683,\"elev\":7,\"rawOb\":\"KFPR " + utcStamp(20) + " AUTO 13008KT 10SM CLR 26/21 A2999\"},"
             "{\"icaoId\":\"KVRB\",\"lat\":27.6556,\"lon\":-80.4179,\"elev\":8,\"rawOb\":\"KVRB " + utcStamp(20) + " 13008KT 10SM SKC 26/21 A2999\"}]";
         e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
@@ -1707,6 +1708,66 @@ static int runHighDeck() {
     return g_fail ? 1 : 0;
 }
 
+// 5.1.15 (forum, 2026-12-16: stripes of fog on the ground seen from cruise): one airport in mist among clear ones. Its low visibility
+// must hold near it and ease off with distance, with no hard steps between neighbouring records.
+static int runMist() {
+    const char* kCfg = hpath("WXPlane.cfg");
+    { FILE* f = std::fopen(kCfg, "w"); std::fputs("config_version = 32\nmanual_refresh_gap_s = 0\nradar = 0\nstartup_delay_s = 0\nstartup_wait_fps = 0\nstartup_staged = 0\nmax_age_hours = 40\nrealistic_turbulence = 0\nuse_atis = 0\nwindshear = 0\nmodel_clouds = 0\nmodel_cirrus = 0\n", f);
+      if (const char* x = std::getenv("HARNESS_EXTRA_CFG")) { std::string e = x; for (auto& ch : e) if (ch == ';') ch = '\n'; std::fputs((e + "\n").c_str(), f); }
+      std::fclose(f); }
+    const bool extra = std::getenv("HARNESS_EXTRA_CFG") != nullptr;   // a variation for comparison: prints, no checks
+    g_florida = true; g_mist = true;
+    g_loadingFlag = 0;
+    g_lat = 26.38; g_lon = -80.11; g_elev = 10000; g_agl = 10000;
+    char n[256], s[256], d[256];
+    CHECK(XPluginStart(n, s, d) == 1);
+    CHECK(XPluginEnable() == 1);
+    for (int i = 0; i < 1500 && g_logAll.find("all weather records handed to X-Plane") == std::string::npos; ++i) { g_cb(1, 1, i, nullptr); std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+    for (int i = 0; i < 100; ++i) { g_cb(1, 1, i, nullptr); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
+    const double bLat = 26.3785, bLon = -80.1077;
+    struct V { double lat, lon, r; float vis; };
+    std::vector<V> area;
+    float atBct = -1, near10 = 1e9f, far50 = 1e9f;
+    for (const auto& kv : g_active) {
+        const Call& c = kv.second;
+        if (c.airport) continue;
+        const double dB = wx::distNm(c.lat, c.lon, bLat, bLon);
+        if (dB < 0.3) { atBct = c.info.visibility; continue; }   // KBCT's own record
+        bool station = false;                                     // the other airports' own records keep their reports too
+        for (const auto& st : {std::pair<double, double>{26.0726, -80.1527}, {26.1973, -80.1707}, {26.0012, -80.2407}, {26.6832, -80.0956}, {27.4951, -80.3683}, {27.6556, -80.4179}})
+            if (wx::distNm(c.lat, c.lon, st.first, st.second) < 0.3) station = true;
+        if (station) continue;
+        area.push_back({c.lat, c.lon, c.info.radius_nm, c.info.visibility});
+        if (dB < 10.0) near10 = std::min(near10, c.info.visibility);
+        if (std::getenv("HARNESS_VERBOSE")) std::printf("[mist] %.3f %.3f r %.1f %.0f nm from KBCT: %.0f m\n", c.lat, c.lon, c.info.radius_nm, dB, c.info.visibility);
+        if (dB > 50.0 && c.lat > 26.9) far50 = std::min(far50, c.info.visibility);   // up the coast, nearest to the clear airports
+    }
+    double worst = 1.0; int pairs = 0;
+    for (size_t i = 0; i < area.size(); ++i)
+        for (size_t j = i + 1; j < area.size(); ++j) {
+            const double dd = wx::distNm(area[i].lat, area[i].lon, area[j].lat, area[j].lon);
+            if (dd > std::max(area[i].r, area[j].r) * 1.5) continue;   // neighbours: their circles meet
+            ++pairs;
+            const double a = std::min(std::max(area[i].vis, 1.0f), 10000.0f), b = std::min(std::max(area[j].vis, 1.0f), 10000.0f);   // over 10 km X-Plane draws no haze on the ground
+            if (std::max(a, b) / std::min(a, b) > worst && std::getenv("HARNESS_VERBOSE"))
+                std::printf("[mist] step x%.2f: %.3f,%.3f r %.1f %.0f m | %.3f,%.3f r %.1f %.0f m (%.1f nm apart)\n", std::max(a, b) / std::min(a, b),
+                            area[i].lat, area[i].lon, area[i].r, area[i].vis, area[j].lat, area[j].lon, area[j].r, area[j].vis, dd);
+            worst = std::max(worst, std::max(a, b) / std::min(a, b));
+        }
+    std::printf("[mist] KBCT's own record %.0f m; area records within 10 nm at least %.0f m, beyond 50 nm at least %.0f m; %zu area records, %d neighbour pairs, biggest step between neighbours x%.2f\n",
+                atBct, near10, far50, area.size(), pairs, worst);
+    if (!extra) {
+        CHECK(atBct > 1500.0f && atBct < 1700.0f);    // the airport keeps its 1 mile
+        CHECK(near10 < 5000.0f);                     // close by it is still misty
+        CHECK(far50 > 8000.0f);                      // far away it is not
+        CHECK(pairs > 10 && worst < 2.5);            // no hard step between neighbouring records (x4.2 with vis_smooth_nm and local_weather_nm off)
+        CHECK(g_logAll.find("mist/haze/fog visibility (") != std::string::npos);
+    }
+    XPluginDisable(); XPluginStop();
+    std::printf(g_fail ? "HARNESS_MIST FAILED (%d)\n" : "HARNESS_MIST OK (%d failures)\n", g_fail);
+    return g_fail ? 1 : 0;
+}
+
 static int runHighField() {
     const char* kCfg = hpath("WXPlane.cfg");
     { FILE* f = std::fopen(kCfg, "w"); std::fputs("config_version = 31\nmanual_refresh_gap_s = 0\nradar = 0\nstartup_delay_s = 0\nstartup_wait_fps = 0\nstartup_staged = 0\nmax_age_hours = 40\nrealistic_turbulence = 0\nuse_atis = 0\n", f); std::fclose(f); }
@@ -2037,6 +2098,7 @@ int main() {
     if (std::getenv("HARNESS_MILDURA")) return runMildura();
     if (std::getenv("HARNESS_SKIRT")) return runSkirt();
     if (std::getenv("HARNESS_HIGHDECK")) return runHighDeck();
+    if (std::getenv("HARNESS_MIST")) return runMist();
     if (std::getenv("HARNESS_VISCAL")) return runViscal();
     if (std::getenv("HARNESS_APPROACH") || std::getenv("HARNESS_APPROACH_OLD") || std::getenv("HARNESS_APPROACH_GRADIENT")) return runApproach();
     if (std::getenv("HARNESS_HIGHFIELD")) return runHighField();

@@ -145,11 +145,40 @@ int main() {
             wx::XpWx steady = mkX(-1);
             wx::fadeLocalWeather(steady, ra, elev, 50.0, 15.0);
             CHECK(steady.precip == 0.7f && steady.visM == 1200.0f && steady.clouds[0].coverage == 0.0f);
-            // showers with mist: the rain fades, the visibility stays
+            // showers with mist: the rain fades, and (5.1.15) so does the mist once there is no rain left
             wx::Report shbr; shbr.wxText = "SHRA BR"; shbr.mist = true;
             wx::XpWx misty = mkX(-1);
             wx::fadeLocalWeather(misty, shbr, elev, 50.0, 15.0);
-            CHECK(misty.precip == 0.0f && misty.visM == 1200.0f);
+            CHECK(misty.precip == 0.0f && std::fabs(misty.visM - 10000.0f) < 1.0f);
+            {   // 5.1.15: mist, haze and fog are local (forum, 2026-12-16: stripes of fog on the ground seen from cruise)
+                wx::Report br; br.wxText = "BR"; br.mist = true;
+                auto mkV = [&](float lowModel) { wx::XpWx x = mkX(lowModel); x.precip = 0.0f; x.visM = 1600.0f; return x; };
+                wx::XpWx n = mkV(-1), m = mkV(-1), f = mkV(-1);
+                wx::fadeLocalWeather(n, br, elev, 10.0, 15.0);
+                wx::fadeLocalWeather(m, br, elev, 30.0, 15.0);
+                const wx::LocalFade lfv = wx::fadeLocalWeather(f, br, elev, 50.0, 15.0);
+                CHECK(n.visM == 1600.0f);                                                       // near the airport: as reported
+                CHECK(std::fabs(m.visM - 4000.0f) < 50.0f);                                    // halfway: 1.6 km and 10 km meet at 4 km on a log scale
+                CHECK(std::fabs(f.visM - 10000.0f) < 1.0f && lfv.obscured == 1);               // far out: 10 km
+                wx::XpWx fogModel = mkV(0.9f);                                                  // the model has cloud at the ground there: the mist stays
+                wx::fadeLocalWeather(fogModel, br, elev, 50.0, 15.0);
+                CHECK(fogModel.visM == 1600.0f);
+                wx::XpWx rainy = mkV(-1); rainy.precip = 0.3f;                                   // a record with rain of its own keeps its visibility
+                wx::Report rabr; rabr.wxText = "-RA BR"; rabr.mist = true;
+                wx::fadeLocalWeather(rainy, rabr, elev, 50.0, 15.0);
+                CHECK(rainy.visM == 1600.0f);
+                wx::Report fg; fg.wxText = "FG"; fg.fog = true;
+                wx::XpWx fog = mkV(-1); fog.visM = 200.0f;
+                wx::fadeLocalWeather(fog, fg, elev, 50.0, 15.0);
+                CHECK(std::fabs(fog.visM - 10000.0f) < 1.0f);
+                wx::XpWx off = mkV(-1);
+                wx::fadeLocalWeather(off, br, elev, 50.0, 0.0);                                  // local_weather_nm = 0: as before
+                CHECK(off.visM == 1600.0f);
+                wx::Report clear;                                                               // no obscuration reported: a low visibility is not touched here
+                wx::XpWx plain = mkV(-1);
+                wx::fadeLocalWeather(plain, clear, elev, 50.0, 15.0);
+                CHECK(plain.visM == 1600.0f);
+            }
             // thunderstorm and vicinity showers count as showers
             wx::Report ts; ts.wxText = "TSRA";
             wx::XpWx t = mkX(-1); wx::fadeLocalWeather(t, ts, elev, 50.0, 15.0); CHECK(t.precip == 0.0f);
@@ -438,6 +467,11 @@ int main() {
             Config lo; loadConfig(fn, lo); CHECK(lo.localWeatherNm == 0 && lo.cloudBrightness == 1.0);   // no darker than X-Plane's own
             Config w2; w2.localWeatherNm = 20; w2.cloudBrightness = 1.35; saveConfig(fn, w2);
             Config back2; loadConfig(fn, back2); CHECK(back2.localWeatherNm == 20 && std::fabs(back2.cloudBrightness - 1.35) < 1e-9);
+            // 5.1.15: vis_smooth_nm, 10 nm by default, 0 off, at most 40
+            Config d5; CHECK(d5.visSmoothNm == 10);
+            f = std::fopen(fn, "w"); std::fputs("config_version = 32\nvis_smooth_nm = 99\n", f); std::fclose(f);
+            Config vs; loadConfig(fn, vs); CHECK(vs.visSmoothNm == 40);
+            Config w5; w5.visSmoothNm = 0; saveConfig(fn, w5); Config back5; loadConfig(fn, back5); CHECK(back5.visSmoothNm == 0);
             // 5.1.14: the unit switches are kept (Celsius and true by default)
             Config d2; CHECK(!d2.tempFahrenheit && !d2.windMagnetic);
             Config w3; w3.tempFahrenheit = true; w3.windMagnetic = true; saveConfig(fn, w3);
