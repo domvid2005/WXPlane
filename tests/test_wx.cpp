@@ -8,6 +8,7 @@
 #include <iterator>
 #include <string>
 
+#include "../src/groundsnow.h"
 #include "../src/geo.h"
 #include "../src/json_mini.h"
 #include "../src/metar.h"
@@ -1803,6 +1804,47 @@ int main() {
         CHECK(buildXp(d, dc, now).precip == 0.0f);
         Station r; r.elevM = 200; parseReport("KAAA 061951Z 27005KT 3SM RA OVC010 15/14 A3000", r.report);
         CHECK(buildXp(r, dc, now).precip > 0.0f);
+    }
+
+    // ---- snow on the ground and runway state (5.1.16) ----------------------------------------------------------------------------------
+    {
+        auto grp = [](const char* m) { int st = -1; std::string t; return runwayGroup(m, st, t) ? st : -1; };
+        CHECK(grp("UUEE 061930Z 27005KT 9999 OVC020 M05/M08 Q1010 R24L/451293 NOSIG") == 7 && grp("UUEE 061930Z 27005KT Q1010 R24L/551293") == 8);
+        CHECK(grp("UUEE 061930Z 27005KT 9999 OVC020 M05/M08 Q1010 R24L/451291=") == 9);      // braking poor
+        CHECK(grp("UUEE 061930Z 27005KT 9999 OVC020 M05/M08 Q1010 R24L/490395") == 7);       // braking good
+        CHECK(grp("UUEE 061930Z 27005KT 9999 OVC020 M05/M08 Q1010 R24L/451293 R24R/CLRD70") == 0);   // one runway swept: that one is in use
+        CHECK(grp("UUEE 061930Z 27005KT 9999 Q1010 R88/790091") == 12 && grp("UUEE 061930Z Q1010 R88/310095") == 1);
+        CHECK(grp("UUEE 061930Z Q1010 R24/D NOSIG") == 0 && grp("UUEE 061930Z Q1010 R/SNOCLO") == 9 && grp("UUEE 061930Z Q1010 R24/////99") == -1);
+        CHECK(grp("KORD 061951Z 27005KT 1/2SM R10L/2400FT SN OVC005 M01/M02 A2990") == -1);   // runway visual ranges are not runway states
+        CHECK(grp("EDDF 061950Z 27005KT 0600 R25R/0650N R25L/P2000 R07/1200U FG M01/M01 Q1010") == -1);
+        CHECK(grp("KORD 061951Z 27005KT A2990 RMK R24/451293") == -1);
+        const long long T = 1793994780;   // 2026-11-06 19:53Z
+        auto goal = [&](const char* m, double depth) { Station s; s.icao = "KAAA"; s.rawMetar = m; parseReport(m, s.report); s.obsTime = T; std::vector<Station> v = {s}; foldReportHistory(v); return runwayGoal(v[0], (std::time_t)T, 45, depth); };
+        CHECK(goal("KAAA 061953Z 27005KT 3SM -SN OVC010 M05/M06 A3000", 0.0).state == 7);
+        CHECK(goal("KAAA 061953Z 27005KT 1SM SN OVC010 M05/M06 A3000", 0.10).state == 8 && goal("KAAA 061953Z 27005KT 1/4SM +SN OVC005 M05/M06 A3000", 0.10).state == 9);
+        CHECK(goal("KAAA 061953Z 27005KT 1SM SN OVC010 02/01 A3000", 0.10).state == -1);       // melts on the runway: X-Plane's rain logic
+        CHECK(goal("KAAA 061953Z 27005KT 3SM -FZRA OVC010 M01/M02 A3000", 0.0).state == 10);
+        CHECK(goal("KAAA 061953Z 27025KT 6SM BLSN VCSH OVC010 M05/M06 A3000", 0.3).state < 7);
+        CHECK(goal("KAAA 061953Z 27005KT 3SM RA OVC010 10/09 A3000", 0.0).state == -1);
+        CHECK(goal("KAAA 061953Z 27005KT 9999 OVC010 M05/M06 Q1010 R24/451293", 0.3).reported);
+        Station old; old.icao = "KAAA"; old.rawMetar = "KAAA 061953Z 27005KT 3SM -SN OVC010 M05/M06 A3000"; parseReport(old.rawMetar, old.report); old.obsTime = T;
+        CHECK(runwayGoal(old, (std::time_t)(T + 4 * 3600), 45, 0).state == -1);                // a four-hour-old report decides nothing
+
+        const auto pts = snowGrid(69.7, 179.8);
+        CHECK(pts.size() == 9 && snowUrl(pts).find("snow_depth") != std::string::npos);
+        for (const auto& p : pts) CHECK(p.second >= -180.0 && p.second <= 180.0);
+        std::string body = "[", err;
+        for (int i = 0; i < 9; ++i) body += std::string(i ? "," : "") + "{\"elevation\":" + (i < 3 ? "0.0" : "50.0") + ",\"hourly\":{\"time\":[1000,4600],\"snow_depth\":[" + (i < 3 ? "0.0,0.0" : i == 8 ? "null,null" : "0.10,0.40") + "]}}";
+        body += "]";
+        const auto sp = parseSnow(body, pts, 4500, &err);
+        CHECK(sp.size() == 8 && err.empty());
+        NEAR(snowDepthAt(sp, 69.7, 179.8), 0.40, 1e-6);        // the sea points beside the coast do not thin it, and the hour nearest now counts
+        CHECK(snowDepthAt(sp, 40.0, 10.0) < 0);
+        CHECK(parseSnow("{\"error\":true}", pts, 0, &err).empty() && !err.empty());
+        err.clear(); CHECK(parseSnow("<html>", pts, 0, &err).empty() && !err.empty());
+        CHECK(snowCoverFor(0.0) == 0.0f && snowCoverFor(0.005) == 0.0f && snowCoverFor(-1) == 0.0f && snowCoverFor(std::nan("")) == 0.0f);
+        CHECK(snowCoverFor(0.01) >= 0.2f && snowCoverFor(0.10) > 0.5f && snowCoverFor(3.0) <= 0.8f && snowCoverFor(0.05) < snowCoverFor(0.10));
+        CHECK(snowTempFactor(-20) == 1.0 && snowTempFactor(4) == 1.0 && snowTempFactor(10) == 0.0 && snowTempFactor(25) == 0.0);
     }
 
     // ---- dry runways (2026-11-06): recent precipitation from report history and remarks ---------------------------------------------

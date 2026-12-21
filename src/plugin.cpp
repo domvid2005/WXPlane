@@ -53,6 +53,7 @@
 #include "wxui.h"
 #include "version.h"
 #include "wxmodel.h"
+#include "groundsnow.h"
 #include "loadclock.h"
 #include "paths.h"
 #include "pressfield.h"
@@ -156,7 +157,7 @@ bool logIsDetail(const char* s) {
     if (!s || !*s || logIsProblem(s)) return false;
     if (s[0] == ' ') return true;
     static const char* const kDetail[] = {
-        "weather watch", "frame check", "blend:", "first load", "visibility check", "dry runway", "altitude watch", "wind reference",
+        "weather watch", "frame check", "blend:", "first load", "visibility check", "dry runway", "ground snow", "altitude watch", "wind reference",
         "magnetic variation", "region ", "station elevations", "NOAA crosscheck", "building this update", "weather update took",
         "storm intensity outlines", "overcast tops", "submitted weather", "full weather picture", "radar: natural picture", "downloads:",
         "writing winds aloft", "writing temperatures aloft", "map beyond the loaded weather", "world METARs (", "all weather records handed",
@@ -1404,6 +1405,29 @@ bool luaScriptRunning(const char* flyWithLuaPath, const char* const* keys, size_
     }
     return false;
 }
+// The same for XPPython3's plugins (Resources/plugins/PythonPlugins, or the PythonPlugins folder inside XPPython3 itself): XPNOAAWeather
+// and other scripts that set the snow (5.1.16). `path` is XPPython3's own.
+bool pythonSnowPlugin(const std::string& path, std::string& found) {
+    const char sep = XPLMGetDirectorySeparator()[0];
+    size_t end = path.size();
+    for (int up = 0; up < 5; ++up) {   // from the .xpl up to Resources/plugins
+        end = end > 0 ? path.rfind(sep, end - 1) : std::string::npos;
+        if (end == std::string::npos) return false;
+        const std::string dir = path.substr(0, end + 1) + "PythonPlugins";
+        std::vector<char> buf(32 * 1024);
+        std::vector<char*> idx(1024);
+        int total = 0, got = 0;
+        XPLMGetDirectoryContents(dir.c_str(), 0, buf.data(), (int)buf.size(), idx.data(), (int)idx.size(), &total, &got);
+        for (int i = 0; i < got; ++i) {
+            std::string k;
+            for (const char* c = idx[(size_t)i]; *c; ++c) if (std::isalnum((unsigned char)*c)) k += (char)std::tolower((unsigned char)*c);
+            if (k.compare(0, 2, "pi") == 0 && k.size() > 2 && k.compare(k.size() - 2, 2, "py") == 0 && (k.find("noaaweather") != std::string::npos || k.find("snow") != std::string::npos)) { found = idx[(size_t)i]; return true; }
+        }
+        std::string last = path.substr(0, end); const size_t q = last.rfind(sep); if (q != std::string::npos) last = last.substr(q + 1);
+        if (last == "plugins") return false;
+    }
+    return false;
+}
 // Plugins that live in an aircraft's folder (Aircraft/...) never count as a conflict (2026-11-12: the X-Crafts ERJ's EICAS plugin
 // must not turn WXPlane's turbulence off); the known ones that add their own turbulence effects get a note on the Turbulence tab.
 std::string findTurbConflict() {
@@ -1833,12 +1857,169 @@ void destroyMapLayers() {
     if (g_mapPireps) { XPLMDestroyMapLayer(g_mapPireps); g_mapPireps = nullptr; }
 }
 
+// ---- Snow on the ground (5.1.16, ground_snow) --------------------------------------------------------------------------------------------
+// X-Plane 12.4.4 and later has its own regional snow cover, but only with its real-world weather on; WXPlane sets the weather with that
+// off, so its users had bare ground under a foot of old snow. With it on, WXPlane never touches the snow. With it off, the snow depth of
+// the weather models (Open-Meteo) at the aircraft goes into X-Plane's snow cover, one value for the whole scene (X-Plane's control for it
+// has no more). Where there is no snow on the ground it is left to X-Plane, which builds its own up while snow falls. Another add-on that
+// sets the snow (XP SnowState, xa-snow, ActiveSky) has priority. The value X-Plane had is put back when WXPlane lets go.
+std::thread g_snowTh;
+std::atomic<bool> g_snowCancel{false}, g_snowBusy{false};
+std::mutex g_snowM;
+std::vector<wx::SnowPoint> g_snowPts;                 // the last answer
+std::string g_snowErr;
+double g_snowLat = 0, g_snowLon = 0;                  // where it was asked for
+std::time_t g_snowAt = 0;
+double g_snowDepth = -1;                              // depth used at the aircraft (m), -1: not known
+std::string g_snowNote;                               // for the Settings tab
+XPLMDataRef g_drSnow = nullptr;
+bool g_snowHeld = false;
+float g_snowOrig = 0, g_snowNow = 0;
+bool xpOwnRealWeather() {
+    static XPLMDataRef drSrc = XPLMFindDataRef("sim/weather/region/weather_source"), drMode = XPLMFindDataRef("sim/weather/region/change_mode");
+    return (drSrc && XPLMGetDatai(drSrc) == 1) || (drMode && XPLMGetDatai(drMode) == 7);
+}
+// The name of another running add-on that sets the snow, or ""
+const std::string& snowAddon() {
+    static Clock::time_point next{};
+    static std::string found;
+    if (Clock::now() < next) return found;
+    next = Clock::now() + std::chrono::seconds(15);
+    std::string f;
+    const XPLMPluginID me = XPLMGetMyID();
+    for (int i = 0, n = XPLMCountPlugins(); i < n && f.empty(); ++i) {
+        const XPLMPluginID id = XPLMGetNthPlugin(i);
+        if (id == me || id < 0 || !XPLMIsPluginEnabled(id)) continue;
+        char name[512] = {0}, path[1024] = {0}, sig[512] = {0}, desc[1024] = {0};
+        XPLMGetPluginInfo(id, name, path, sig, desc);
+        std::string k;
+        for (const char* t : {name, sig}) { for (; *t; ++t) if (std::isalnum((unsigned char)*t)) k += (char)std::tolower((unsigned char)*t); k += ' '; }
+        if (k.find("snow") != std::string::npos || k.find("activesky") != std::string::npos || k.find("asxp") != std::string::npos) f = name[0] ? name : sig;
+        static const char* kLua[] = {"snow"};
+        std::string script;
+        if (f.empty() && k.find("flywithlua") != std::string::npos && luaScriptRunning(path, kLua, 1, script)) f = script;
+        if (f.empty() && k.find("xppython3") != std::string::npos && pythonSnowPlugin(path, script)) f = script;
+    }
+    if (f != found) logf(f.empty() ? "ground snow: %s is gone" : "ground snow: %s is running and sets the snow - WXPlane leaves snow and ice on the ground to it", f.empty() ? found.c_str() : f.c_str());
+    found = f;
+    return found;
+}
+void snowRelease(const char* why, bool putBack) {
+    if (!g_snowHeld) return;
+    g_snowHeld = false;
+    if (putBack && g_drSnow) XPLMSetDataf(g_drSnow, g_snowOrig);
+    logf("ground snow: %s - %s", why, putBack ? "X-Plane's own snow cover put back" : "left as X-Plane has it");
+}
+void snowStop() {
+    g_snowCancel = true;
+    if (g_snowTh.joinable()) g_snowTh.join();
+    g_snowBusy = false;
+    { std::lock_guard<std::mutex> l(g_snowM); g_snowErr.clear(); }   // a cancelled download is not a failed one
+    snowRelease("WXPlane switched off", !xpOwnRealWeather() && snowAddon().empty());
+}
+void groundSnowTick() {
+    static Clock::time_point next{}, lastWrite{};
+    static float goal = 0;
+    static bool active = false, jump = true;
+    static double pLat = 0, pLon = 0;
+    static Clock::time_point askedAt{};
+    static double askLat = 0, askLon = 0;
+    static bool asked = false, failed = false;
+    const auto now = Clock::now();
+    if (now >= next) {
+        next = now + std::chrono::seconds(1);
+        const double lat = XPLMGetDatad(g_drLat), lon = XPLMGetDatad(g_drLon);
+        if (wx::distNm(lat, lon, pLat, pLon) > 50.0) jump = true;
+        pLat = lat; pLon = lon;
+        active = false;
+        if (!g_cfg.enabled || !g_cfg.groundSnow) { g_snowNote.clear(); g_snowDepth = -1; snowRelease(g_cfg.enabled ? "switched off" : "WXPlane's weather is off", !xpOwnRealWeather()); return; }
+        if (xpOwnRealWeather()) { g_snowNote = "X-Plane's real weather is on and sets the snow."; g_snowDepth = -1; snowRelease("X-Plane's real-world weather is on and sets the snow itself", false); return; }
+        if (!snowAddon().empty()) { g_snowNote = snowAddon() + " sets the snow."; g_snowDepth = -1; snowRelease("another add-on sets the snow", false); return; }
+        if (!g_firstApplyDone || (lat == 0.0 && lon == 0.0)) return;   // not among the start-up's downloads
+        // a new answer every 30 minutes, or 20 nm on (at most one a minute)
+        const double since = std::chrono::duration<double>(now - askedAt).count();
+        if (!g_snowBusy && (!asked || (since > (failed ? 300.0 : 60.0) && (since > 1800.0 || g_snowPts.empty() || wx::distNm(lat, lon, askLat, askLon) > 20.0)))) {
+            if (g_snowTh.joinable()) g_snowTh.join();   // finished: g_snowBusy is false
+            asked = true; askedAt = now; askLat = lat; askLon = lon;
+            g_snowBusy = true; g_snowCancel = false;
+            g_snowTh = std::thread([lat, lon] {
+                const auto pts = wx::snowGrid(lat, lon);
+                std::string body, err; long st = 0;
+                std::vector<wx::SnowPoint> v;
+                if (wx::httpGetCancellable(wx::snowUrl(pts), "", body, st, err, 15, 512 * 1024, &g_snowCancel) && st == 200) v = wx::parseSnow(body, pts, (long long)std::time(nullptr), &err);
+                else if (err.empty()) err = "HTTP " + std::to_string(st);
+                {
+                    std::lock_guard<std::mutex> l(g_snowM);
+                    if (!v.empty()) { g_snowPts = std::move(v); g_snowLat = lat; g_snowLon = lon; g_snowAt = std::time(nullptr); g_snowErr.clear(); }
+                    else g_snowErr = err;
+                }
+                g_snowBusy = false;
+            });
+        }
+        double depth = -1;
+        std::string err;
+        {
+            std::lock_guard<std::mutex> l(g_snowM);
+            if (!g_snowPts.empty() && std::time(nullptr) - g_snowAt < 3 * 3600) depth = wx::snowDepthAt(g_snowPts, lat, lon);
+            err.swap(g_snowErr);
+        }
+        if (!err.empty() && !failed) logf("ground snow: no snow depths (%s), asking again every 5 minutes", err.c_str());
+        if (!err.empty()) failed = true; else if (depth >= 0 && !g_snowBusy) failed = false;
+        if (depth < 0) {   // keeps what it has until the next answer, but not in another place, nor with an old one
+            g_snowDepth = -1;
+            if (jump || g_snowPts.empty() || std::time(nullptr) - g_snowAt >= 3 * 3600) snowRelease("no snow depth for here yet", true);
+            if (!g_snowHeld) g_snowNote = "No snow depth yet.";
+            active = g_snowHeld;
+        }
+        else {
+            const wx::Station* nb = nullptr; double nd = 25.0;
+            for (const auto& st : g_lastRes.stations) if (st.report.hasTemp && st.icao.compare(0, 3, "GFS") != 0) { const double d = wx::distNm(lat, lon, st.lat, st.lon); if (d < nd) { nd = d; nb = &st; } }
+            if (nb) depth *= wx::snowTempFactor(nb->report.tempC);
+            g_snowDepth = depth;
+            char b[96]; std::snprintf(b, sizeof b, depth >= 0.01 ? "About %.0f cm of snow here." : "No snow on the ground here.", depth * 100.0);
+            g_snowNote = b;
+            goal = wx::snowCoverFor(depth);
+            active = goal > 0.0f || (g_snowHeld && g_snowNow > g_snowOrig + 0.01f);   // no snow: eased out, then left to X-Plane
+            if (!active) snowRelease("no snow on the ground here", true);
+        }
+        if (active && !g_drSnow) {
+            static int tries = 0, xp = 0, sdk = 0;
+            if (!xp) { XPLMHostApplicationID h; XPLMGetVersions(&xp, &sdk, &h); }
+            if (xp >= 12400) g_drSnow = XPLMFindDataRef("sim/private/controls/wxr/snow_now");
+            if (g_drSnow && !XPLMCanWriteDataRef(g_drSnow)) g_drSnow = nullptr;
+            if (!g_drSnow && tries++ == 0) logf("ground snow: this X-Plane (%d) has no snow cover control WXPlane can use (12.4 or later needed)", xp);
+            if (!g_drSnow) { g_snowNote = "Not available in this X-Plane version."; active = false; }
+        }
+        if (active && !g_snowHeld) {
+            g_snowOrig = XPLMGetDataf(g_drSnow);
+            if (!std::isfinite(g_snowOrig)) g_snowOrig = 0;
+            g_snowNow = g_snowOrig;
+            g_snowHeld = true; lastWrite = now;
+            logf("ground snow: about %.0f cm at the aircraft (weather models): X-Plane's snow cover %.2f -> %.2f (ground_snow = 0 leaves it to X-Plane)", g_snowDepth * 100.0, g_snowOrig, goal);
+        }
+        // a new place: at once, but only with the answer for the new place (after that, and in flight, it is eased)
+        if (jump && !g_snowBusy && g_snowDepth >= 0) {
+            std::lock_guard<std::mutex> l(g_snowM);
+            if (!g_snowPts.empty() && wx::distNm(lat, lon, g_snowLat, g_snowLon) < 25.0) { jump = false; if (active) g_snowNow = goal > 0.0f ? goal : g_snowOrig; }
+        }
+    }
+    if (!active || !g_snowHeld || !g_drSnow) return;
+    if (xpOwnRealWeather()) { active = false; next = now; return; }   // switched on this very frame: not one more write
+    // every frame, as X-Plane's own weather works on the same value; eased so the ground changes over a minute or so
+    const float to = goal > 0.0f ? goal : g_snowOrig, step = 0.01f * (float)std::min(1.0, std::chrono::duration<double>(now - lastWrite).count());
+    lastWrite = now;
+    g_snowNow = to > g_snowNow ? std::min(to, g_snowNow + step) : std::max(to, g_snowNow - step);
+    if (std::fabs(XPLMGetDataf(g_drSnow) - g_snowNow) > 1e-4f) XPLMSetDataf(g_drSnow, g_snowNow);
+}
+
 // ---- Dry runways (2026-11-06) ---------------------------------------------------------------------------------------------------------
 // X-Plane can leave the pavement wet (its own weather before WXPlane took over, or rain that has long stopped). Near an airport whose
 // reports show no precipitation for dry_runway_min minutes (current report, older reports of the last ~70 min, begin/end remarks, hourly
 // amounts, recent-weather groups), the sim's runway state is set to dry - only when it is wet or puddly, never when it shows snow or ice,
 // and never where WXPlane itself sends rain. The runway state is region-wide in X-Plane, so it follows the airport the aircraft is at
 // or approaching (within 8 nm, below 3,000 ft AGL). Everything it sees and does is logged with the prefix "dry runway".
+// 5.1.16: also on arrival at another airport (it was once per load only), and snow or ice on the runway where the report says so (its
+// runway state group, or snow or freezing rain falling at 0 C or below) - not while X-Plane's real weather or another add-on sets the snow.
 // Read / write a dataref by its own type (runway_friction: the weather screen's ground condition, 2026-11-06; read as an int it gave 0
 // whatever the screen said, so a wet ground was never seen as wet).
 double drGetNum(XPLMDataRef r) {
@@ -1916,7 +2097,22 @@ void dryRunwayTick() {
         else if (afterJump && g_haveLast && !g_lastRes.stations.empty() && g_lastRes.fetchedAt >= jumpWall) src = &g_lastRes.stations;   // WXPlane's weather for the new place
         else return;   // nothing came back: the decision waits for WXPlane's own weather
     }
-    if (phase == kDone) return;
+    static Clock::time_point decidedAt{};
+    static int goal = -1;            // 0 dry, 7 and up snow or ice (wx::runwayGoal)
+    static bool clearFrozen = false; // dry, warm and nothing frozen about: X-Plane's leftover snow or ice on the runway goes too
+    static bool arrival = false, reported = false;
+    static bool held7 = false;       // snow or ice was due, but not WXPlane's to set
+    static int sets = 0;             // log lines about it, 5 per decision
+    if (phase == kDone) {   // 5.1.16: another airport ahead (or the same one half an hour later), low enough to land there: look again
+        const double since = std::chrono::duration<double>(nowC - decidedAt).count();
+        static XPLMDataRef drA = XPLMFindDataRef("sim/flightmodel/position/y_agl");
+        const bool nowOurs = held7 && g_cfg.groundSnow && !xpOwnRealWeather() && snowAddon().empty();   // snow or ice held back for X-Plane's real weather, now off
+        if ((since < 60.0 && !nowOurs) || !drA || XPLMGetDataf(drA) / 0.3048 > 3000.0) return;
+        const wx::Station* nb = nullptr; double nd = 8.0;
+        for (const auto& s : *src) { if (s.icao.compare(0, 3, "GFS") == 0) continue; const double d = wx::distNm(lat, lon, s.lat, s.lon); if (d < nd) { nd = d; nb = &s; } }
+        if (!nb || (nb->icao == icao && since < 1800.0 && !nowOurs)) return;
+        phase = kIdle; arrival = nb->icao != icao;
+    }
     static XPLMDataRef drFr = XPLMFindDataRef("sim/weather/region/runway_friction"), drAgl = XPLMFindDataRef("sim/flightmodel/position/y_agl");
     if (!drFr || !XPLMCanWriteDataRef(drFr)) {
         if (phase == kIdle) logf("dry runway: sim/weather/region/runway_friction %s, nothing done", drFr ? "is read-only" : "not found");
@@ -1934,28 +2130,47 @@ void dryRunwayTick() {
             const double d = wx::distNm(lat, lon, s.lat, s.lon); if (d < bd) { bd = d; best = &s; }
         }
         if (!best || bd > 8.0 || agl > 3000.0) {
-            logf("dry runway: loaded %s - no check this time", agl > 3000.0 ? "in the air above 3,000 ft AGL" : "more than 8 nm from any reporting airport");
+            decidedAt = nowC; arrival = false; icao.clear();
+            logf("dry runway: loaded %s - no check until an airport is near", agl > 3000.0 ? "in the air above 3,000 ft AGL" : "more than 8 nm from any reporting airport");
             phase = kDone;
             return;
         }
         icao = best->icao; dist = bd;
-        dry = wx::runwayShouldBeDry(*best, std::time(nullptr), g_cfg.dryRunwayMin, &why);
+        const wx::RunwayGoal rg = wx::runwayGoal(*best, std::time(nullptr), g_cfg.dryRunwayMin, g_snowDepth);
+        goal = rg.state; why = rg.why;
+        const bool frozenOurs = g_cfg.groundSnow && !xpOwnRealWeather() && snowAddon().empty();   // else snow and ice are not WXPlane's to set or clear
+        held7 = goal >= 7 && !frozenOurs;
+        if (held7) { goal = -1; why += " (snow and ice are left to X-Plane's real weather or another add-on)"; }
+        dry = goal == 0;
+        reported = rg.reported;
+        clearFrozen = dry && frozenOurs && (rg.reported || (best->report.hasTemp && best->report.tempC > 3.0));
         auto it = g_recs.find(best->icao);
-        if (dry && it != g_recs.end() && it->second.info.precip_rate > 0.0f) { dry = false; why = "WXPlane sends rain there (radar)"; }
-        logf("dry runway: %s (%.1f nm, %s): %s - runway state %d now; %s%s", icao.c_str(), dist, src == &g_lastRes.stations ? "WXPlane's weather" : "quick fetch before the first weather", why.c_str(), fr,
-             dry ? "keeping it dry through the load (90 s)" : "left to X-Plane", best->rainWhy.empty() ? "" : (" [" + best->rainWhy + "]").c_str());
-        if (!dry) { phase = kDone; return; }
+        if (dry && it != g_recs.end() && it->second.info.precip_rate > 0.0f) { dry = false; goal = -1; why = "WXPlane sends rain there (radar)"; }
+        logf("dry runway: %s%s (%.1f nm, %s): %s - runway state %d now; %s%s", arrival ? "arriving at " : "", icao.c_str(), dist, src == &g_lastRes.stations ? "WXPlane's weather" : "quick fetch before the first weather", why.c_str(), fr,
+             dry ? (arrival ? "keeping it dry" : "keeping it dry through the load (90 s)") : goal >= 7 ? (goal >= 10 ? "ice on the runway" : "snow on the runway") : "left to X-Plane", best->rainWhy.empty() ? "" : (" [" + best->rainWhy + "]").c_str());
+        decidedAt = nowC; sets = 0;
+        if (goal < 0) { phase = kDone; return; }
         phase = kHold;
-        holdUntil = nowC + std::chrono::seconds(90);
+        holdUntil = nowC + std::chrono::seconds(goal >= 7 ? 1800 : arrival ? 600 : 90);   // an approach from 8 nm takes minutes; snow and ice until the next look
     }
     if (phase == kHold) {
-        if (fr >= 1 && fr <= 6) {
-            drSetNum(drFr, 0);
+        // the reasons to let go early: rain or snow reached a dry runway, X-Plane's real weather or a snow add-on took over, or it is far behind
+        bool letGo = false;
+        if (goal == 0) { auto it = g_recs.find(icao); if (it != g_recs.end() && it->second.info.precip_rate > 0.0f) letGo = true; }
+        else if (!g_cfg.groundSnow || xpOwnRealWeather() || !snowAddon().empty()) letGo = true;
+        for (const auto& s : *src) if (s.icao == icao && wx::distNm(lat, lon, s.lat, s.lon) > 12.0) letGo = true;
+        if (letGo) holdUntil = nowC;
+        if (clearFrozen && (!g_cfg.groundSnow || xpOwnRealWeather() || !snowAddon().empty())) clearFrozen = false;   // looked at every time: it can be switched on meanwhile
+        // WXPlane's snow on the ground must not turn a runway that is reported or taken as swept and dry into a snow-covered one
+        const bool ourSnow = goal == 0 && g_snowHeld && !xpOwnRealWeather();
+        if (ourSnow && nowC >= holdUntil && nowC - decidedAt < std::chrono::seconds(1800) && !letGo) holdUntil = nowC + std::chrono::seconds(4);
+        if (nowC < holdUntil && (goal == 0 ? (fr >= 1 && (fr <= 6 || clearFrozen || ourSnow)) : (reported ? fr != goal : fr < goal))) {
+            drSetNum(drFr, goal);
             const int after = (int)std::lround(drGetNum(drFr));
-            logf("dry runway: %s - runway state %d -> %d%s", icao.c_str(), fr, after, after != 0 ? " (X-Plane did not take it)" : "");
+            if (++sets <= 5) logf("dry runway: %s - runway state %d -> %d%s", icao.c_str(), fr, after, after != goal ? " (X-Plane did not take it)" : "");
         }
         if (nowC >= holdUntil) {
-            logf("dry runway: %s - load done, runway state %d; X-Plane follows the weather from here", icao.c_str(), (int)std::lround(drGetNum(drFr)));
+            logf("dry runway: %s - done, runway state %d; X-Plane follows the weather from here", icao.c_str(), (int)std::lround(drGetNum(drFr)));
             phase = kDone;
         }
     }
@@ -4213,6 +4428,7 @@ float flightLoop(float, float, int, void*) {
         if (Clock::now() >= nextRegion) { nextRegion = Clock::now() + std::chrono::seconds(20); if (g_firstApplyDone) baseSteady(); regionTick(); cloudLook(); }
     }
     windshearTick();
+    groundSnowTick();
     dryRunwayTick();
     turbulenceTick();
     if (g_eventDump && g_haveLast) { g_eventDump = false; logf("full weather picture at the aircraft for the event above:"); weatherWatch(); }
@@ -4621,6 +4837,7 @@ void uiBuildAny(const wx::UiFonts& fonts, float w, float h, bool poppedOut, bool
     wx::UiData d;
     d.res = &g_lastRes; d.haveData = g_haveLast; d.cfg = &g_cfg; d.now = std::time(nullptr);
     d.cloudLookAvailable = g_cloudLookAvailable;
+    d.snowNote = g_snowNote;
     d.extraServices = g_turbFetch.services(d.now);
     if (g_cfg.worldMetars) d.worldStations = g_worldMetars.stations();   // also downloaded for xp_metar_file alone: the map only with world_metars
     d.farView = g_farField.data();
@@ -4698,6 +4915,7 @@ void uiBuildAny(const wx::UiFonts& fonts, float w, float h, bool poppedOut, bool
     if (act.toggleAtis) menuHandler(nullptr, (void*)(intptr_t)kAtis);
     if (act.toggleNightDim) { g_cfg.nightDim = !g_cfg.nightDim; wx::saveConfig(g_cfgPath, g_cfg); }
     if (act.dismissUpdate && !g_updDismissed) { g_updDismissed = true; logf("update check: notice dismissed"); }
+    if (act.toggleGroundSnow) { g_cfg.groundSnow = !g_cfg.groundSnow; wx::saveConfig(g_cfgPath, g_cfg); logf("ground snow: switched %s", g_cfg.groundSnow ? "on" : "off"); }
     if (act.toggleDetailedLog) { g_cfg.detailedLog = !g_cfg.detailedLog; wx::saveConfig(g_cfgPath, g_cfg); }
     if (act.toggleTurbWithXpr) { g_cfg.turbWithXPRealistic = !g_cfg.turbWithXPRealistic; wx::saveConfig(g_cfgPath, g_cfg); turbConflictCheck(true); }
 #ifndef WX_HARNESS
@@ -4883,6 +5101,7 @@ PLUGIN_API void XPluginStop(void) {
     }
     if (g_frameLoop) { XPLMDestroyFlightLoop(g_frameLoop); g_frameLoop = nullptr; }
     updateCheckStop();   // (normally already stopped by XPluginDisable)
+    snowStop();
     if (g_win) { XPLMDestroyWindow(g_win); g_win = nullptr; }
 #ifndef WX_HARNESS
     stopSearch();
@@ -4961,6 +5180,7 @@ PLUGIN_API void XPluginDisable(void) {
     g_worldMetars.stop();
     g_farField.stop();
     updateCheckStop();   // before the HTTP clean-up below
+    snowStop();
     turbRestore("plugin disabled");
     regionRestore("plugin disabled");
     cloudLook(true);

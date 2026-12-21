@@ -43,6 +43,7 @@ bool loadConfig(const std::string& path, Config& c) {
         if (k == "natural_dry_max_nm") { c.naturalDryMaxNm = std::max(0.0, std::min(48.0, std::atof(v.c_str()))); continue; }
         if (k == "natural_dry_overlap") { c.naturalDryOverlap = std::max(0.9, std::min(1.5, std::atof(v.c_str()))); continue; }
         if (k == "storm_skirt") { c.stormSkirt = toBool(v); continue; }
+        if (k == "ground_snow") { c.groundSnow = toBool(v); continue; }
         if (k == "dump_records") { c.dumpRecords = toBool(v); continue; }
         if (k == "vis_smooth_nm") { c.visSmoothNm = std::max(0.0, std::min(40.0, std::atof(v.c_str()))); continue; }
         if (k == "temp_unit") { c.tempFahrenheit = !v.empty() && (v[0] == 'F' || v[0] == 'f'); continue; }
@@ -244,6 +245,7 @@ bool saveConfig(const std::string& path, const Config& c) {
       << "natural_dry_overlap = " << c.naturalDryOverlap << "\n"
       << "storm_skirt = " << (c.stormSkirt ? 1 : 0) << "\n"
       << "vis_smooth_nm = " << c.visSmoothNm << "\n"
+      << "ground_snow = " << (c.groundSnow ? 1 : 0) << "\n"
       << "dump_records = " << (c.dumpRecords ? 1 : 0) << "\n"
       << "temp_unit = " << (c.tempFahrenheit ? "F" : "C") << "\n"
       << "wind_reference = " << (c.windMagnetic ? "magnetic" : "true") << "\n"

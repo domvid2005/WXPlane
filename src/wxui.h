@@ -58,6 +58,7 @@ struct UiData {
     std::string status1, status2;       // the menu's status lines
     bool xpRealWeather = false;         // X-Plane's own real weather is on (it should be off)
     bool xprRunning = false;            // XPRealistic is running (the Settings tab offers to do the turbulence alongside it)
+    std::string snowNote;               // what the ground snow does here (Settings tab)
     std::string turbConflict;           // another add-on that does turbulence (ActiveSky XP, xProTurb ...): WXPlane leaves it to it
     // turbulence at the aircraft
     bool turbOn = false;
@@ -114,6 +115,7 @@ struct UiActions {
     // the settings (the plugin's former menu toggles): flip these
     bool toggleNightDim = false;
     bool dismissUpdate = false;         // the yellow update notice's Dismiss button
+    bool toggleGroundSnow = false;      // snow on the ground and on runways (5.1.16)
     bool toggleDetailedLog = false;     // Log.txt detail lines on / off
     bool toggleTurbWithXpr = false;     // XPRealistic for its sounds only: WXPlane does the turbulence anyway
     bool toggleEnabled = false, toggleAtis = false, toggleAloft = false, toggleTurbulence = false, toggleWindshear = false;

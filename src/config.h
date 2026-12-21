@@ -102,6 +102,7 @@ struct Config {
     bool smoothPressure = true;
     double pressureAnchorNm = 30;     // 5.1.9: the pressure field is each airport's own around it, back to the smooth mean over about this distance (0 = 5.1.8's smooth mean)
     bool pressureModelCheck = true;   // 5.1.9: where fewer than 3 airports lie within 100 nm, a station far from the global model's sea-level pressure is left out of the field
+    bool groundSnow = true;           // 5.1.16: snow on the ground from the weather models, and snow or ice on runways (Settings tab)
     double dryRunwayMin = 45;         // minutes without precipitation before the runway is dried
     bool windshear = true;            // realistic windshear (menu: Enable Realistic Windshear), on by default since config v29
     int windshearSeed = 1;            // fixed seed: the same weather gives the same windshear fields

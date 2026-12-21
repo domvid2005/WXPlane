@@ -1,5 +1,11 @@
 # WXPlane changelog
 
+## 5.1.16
+- Snow on the ground: X-Plane 12.4.4 and later has its own snow cover, but only with its real weather on, and WXPlane needs that off, so old snow never showed. WXPlane now sets X-Plane's snow cover from the weather models' snow depth at the aircraft (Open-Meteo). X-Plane has one value for the whole scene, so it is what lies around the aircraft and changes slowly along the way. Settings tab, Snow on the ground (ground_snow; 0 leaves it to X-Plane)
+- WXPlane never touches the snow while X-Plane's real weather is on, or while another add-on that sets it is running (XP SnowState, xa-snow, ActiveSky, XPNOAAWeather, FlyWithLua and Python scripts with "snow" in their name). Where the models have no snow it is left to X-Plane, and X-Plane's own value is put back when WXPlane is switched off
+- Runways on arrival: the runway is now looked at again when you come within 8 nm and below 3,000 ft of another airport, also after starting in the air. It was decided only once, where the flight was loaded
+- Snow and ice on runways: a runway condition in the METAR (such as R24/451293 or CLRD) is now used, with its braking action. Without one, snow falling at 0 °C or below gives a snowy runway and freezing rain an icy one. X-Plane has one runway condition for the whole area, so it follows the airport you are at or approaching
+
 ## 5.1.15
 - No more stripes of fog on the ground seen from cruise height: an airport's mist, haze or fog went into every area record around it out to the search radius, and X-Plane drew each record's low visibility as a white haze on the ground whose edges showed as straight stripes. Mist, haze, fog and smoke now stay near their airport like low cloud and showers (5.1.10): the visibility goes back towards 10 km between 15 and 45 nm from the airport, except where the global model has cloud at the ground there too (widespread fog or low stratus), and except where the record has rain of its own (local_weather_nm)
 - Visibility eases from one area record to the next instead of stepping at their edges: each area record without rain takes a weighted mean of the visibility around it (on a log scale). Airports keep exactly what they report, and the area around them eases towards it (vis_smooth_nm, 10 nm; 0 brings back 5.1.14)

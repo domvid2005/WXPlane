@@ -86,7 +86,7 @@ else()
 endif()
 
 set(WX_CORE_SOURCES
-  src/json_mini.cpp src/metar.cpp src/sources.cpp src/wxmodel.cpp src/windsaloft.cpp src/config.cpp src/viewer.cpp
+  src/json_mini.cpp src/metar.cpp src/sources.cpp src/wxmodel.cpp src/groundsnow.cpp src/windsaloft.cpp src/config.cpp src/viewer.cpp
   src/inflate.cpp src/png.cpp src/grib2.cpp src/radar.cpp src/windshear.cpp src/gribx.cpp src/turbulence.cpp src/hazards.cpp src/opera.cpp src/worldmetar.cpp)
 
 # --- The weather window (4.0): Dear ImGui (third_party/imgui, MIT) and the fonts it uses, embedded at build time ------------------
@@ -183,7 +183,7 @@ if(WX_BUILD_TESTS)
     target_compile_definitions(harness PRIVATE WX_HARNESS=1 WX_HARNESS_DATA="${CMAKE_SOURCE_DIR}/tests/data/harness")
     target_link_libraries(harness PRIVATE wx_codecs ZLIB::ZLIB Threads::Threads ${CMAKE_DL_LIBS})
     add_test(NAME harness_default COMMAND harness WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    foreach(sc TURB TURB_PARTIAL OPERA SEARCH OCEAN SPARSE APPROACH APPROACH_GRADIENT EDGES MILDURA VISCAL SKIRT HIGHDECK MIST AUTOHAZE HIGHFIELD JET SQUARES SQUARES_OFF SQUARES_EDGE TOWERS FRONT HFS HFS_BOTH REALWX ONESHOT STAGED SLOW_SET DEBOUNCE RAMP BUMPS)
+    foreach(sc TURB TURB_PARTIAL OPERA SEARCH OCEAN SPARSE APPROACH APPROACH_GRADIENT EDGES MILDURA VISCAL SKIRT HIGHDECK MIST AUTOHAZE SNOW HIGHFIELD JET SQUARES SQUARES_OFF SQUARES_EDGE TOWERS FRONT HFS HFS_BOTH REALWX ONESHOT STAGED SLOW_SET DEBOUNCE RAMP BUMPS)
       add_test(NAME harness_${sc} COMMAND harness WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
       set_tests_properties(harness_${sc} PROPERTIES ENVIRONMENT "HARNESS_${sc}=1" TIMEOUT 900)
     endforeach()

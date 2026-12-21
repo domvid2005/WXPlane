@@ -94,7 +94,9 @@ int XPLMIsPluginEnabled(XPLMPluginID) { return 1; }
 // X-Plane's base (manual preset) clouds, rain and visibility: 83 cloud_coverage_percent[3], 84 rain_percent, 85 visibility_reported_sm
 static float g_baseCov[3] = {0, 0, 0}, g_baseRain = 0, g_baseVis = 20, g_baseSlp = 101325.0f;   // 86 sealevel_pressure_pas
 static float g_ambStrength = 1.0f, g_ambMinimum = 0.25f;   // 87, 88: X-Plane's cloud lighting art controls (5.1.10 cloud_brightness)
-XPLMDataRef XPLMFindDataRef(const char* n) { if (std::strstr(n, "new_clouds/ambient_strength")) return (void*)87; if (std::strstr(n, "new_clouds/ambient_minimum")) return (void*)88; if (std::strstr(n, "region/sealevel_pressure_pas")) return (void*)86; if (std::strstr(n, "region/cloud_coverage_percent")) return (void*)83; if (std::strstr(n, "region/rain_percent")) return (void*)84; if (std::strstr(n, "region/visibility_reported_sm")) return (void*)85; if (std::strstr(n, "region/change_mode")) return (void*)81; if (std::strstr(n, "region/variability_pct")) return (void*)82; if (std::strstr(n, "region/turbulence")) return (void*)79; if (std::strstr(n, "region/weather_source")) return (void*)80; return std::strstr(n, "use_real_weather") ? (void*)77 : std::strstr(n, "position/elevation") ? (void*)78 : std::strstr(n, "frame_rate_period") ? (void*)14 : std::strstr(n, "latitude") ? (void*)10 : std::strstr(n, "longitude") ? (void*)11 : std::strstr(n, "y_agl") ? (void*)13 : (void*)12; }
+static float g_snowNowX = 0.0f, g_frictionX = 0.0f;   // 89, 90 (5.1.16): X-Plane's snow cover control and runway state
+static int g_snowSets = 0, g_frozenSets = 0;           // how often WXPlane wrote the snow cover, and snow or ice on the runway
+XPLMDataRef XPLMFindDataRef(const char* n) { if (std::strstr(n, "wxr/snow_now")) return (void*)89; if (std::strstr(n, "region/runway_friction")) return (void*)90; if (std::strstr(n, "new_clouds/ambient_strength")) return (void*)87; if (std::strstr(n, "new_clouds/ambient_minimum")) return (void*)88; if (std::strstr(n, "region/sealevel_pressure_pas")) return (void*)86; if (std::strstr(n, "region/cloud_coverage_percent")) return (void*)83; if (std::strstr(n, "region/rain_percent")) return (void*)84; if (std::strstr(n, "region/visibility_reported_sm")) return (void*)85; if (std::strstr(n, "region/change_mode")) return (void*)81; if (std::strstr(n, "region/variability_pct")) return (void*)82; if (std::strstr(n, "region/turbulence")) return (void*)79; if (std::strstr(n, "region/weather_source")) return (void*)80; return std::strstr(n, "use_real_weather") ? (void*)77 : std::strstr(n, "position/elevation") ? (void*)78 : std::strstr(n, "frame_rate_period") ? (void*)14 : std::strstr(n, "latitude") ? (void*)10 : std::strstr(n, "longitude") ? (void*)11 : std::strstr(n, "y_agl") ? (void*)13 : (void*)12; }
 int XPLMGetDatavf(XPLMDataRef r, float* out, int off, int n) {
     if (r == (void*)79) { if (!out) return 13; for (int i = 0; i < n && off + i < 13; ++i) out[i] = g_turbArr[off + i]; return n; }
     if (r == (void*)83) { if (!out) return 3; int k = 0; for (; k < n && off + k < 3; ++k) out[k] = g_baseCov[off + k]; return k; }
@@ -103,7 +105,7 @@ int XPLMGetDatavf(XPLMDataRef r, float* out, int off, int n) {
     for (int i = 0; i < n && off + i < 13; ++i) out[i] = lv[off + i];
     return n;
 }
-float XPLMGetDataf(XPLMDataRef r) { return r == (void*)87 ? g_ambStrength : r == (void*)88 ? g_ambMinimum : r == (void*)86 ? g_baseSlp : r == (void*)84 ? g_baseRain : r == (void*)85 ? g_baseVis : r == (void*)82 ? g_xpVariability : r == (void*)14 ? 0.01f : g_agl; }
+float XPLMGetDataf(XPLMDataRef r) { return r == (void*)89 ? g_snowNowX : r == (void*)90 ? g_frictionX : r == (void*)87 ? g_ambStrength : r == (void*)88 ? g_ambMinimum : r == (void*)86 ? g_baseSlp : r == (void*)84 ? g_baseRain : r == (void*)85 ? g_baseVis : r == (void*)82 ? g_xpVariability : r == (void*)14 ? 0.01f : g_agl; }
 static double g_elev = 0;
 double XPLMGetDatad(XPLMDataRef r) { return r == (void*)10 ? g_lat : r == (void*)78 ? g_elev : g_lon; }
 static std::string g_logAll;
@@ -140,12 +142,15 @@ int XPLMIsFeatureEnabled(const char* f) { return std::strcmp(f, "XPLM_USE_NATIVE
 static std::string hfsOf(const std::string& posix) { std::string h = "Macintosh HD" + posix; for (char& c : h) if (c == '/') c = ':'; return h; }
 void XPLMGetPrefsPath(char* o) { std::strcpy(o, g_hfs && !g_nativePaths ? hfsOf(hpath("X-Plane.prf")).c_str() : hpath("X-Plane.prf")); }
 const char* XPLMGetDirectorySeparator(void) { return g_hfs && !g_nativePaths ? ":" : "/"; }
+void XPLMGetVersions(int* xp, int* sdk, XPLMHostApplicationID* h) { if (xp) *xp = 12450; if (sdk) *sdk = 420; if (h) *h = 1; }
 // FlyWithLua's Scripts folder, for the X-ProTurb check (a test fills it)
 std::vector<std::string> g_luaScripts;
+static std::vector<std::string> g_pyPlugins;   // what is in Resources/plugins/PythonPlugins
 int XPLMGetDirectoryContents(const char* dir, int first, char* names, int bufSize, char** idx, int idxCount, int* total, int* got) {
     std::vector<std::string> files;
     const std::string d = dir ? dir : "";
     if (d.size() >= 18 && d.compare(d.size() - 18, 18, "FlyWithLua/Scripts") == 0) files = g_luaScripts;
+    if (d.size() >= 13 && d.compare(d.size() - 13, 13, "PythonPlugins") == 0) files = g_pyPlugins;
     if (total) *total = (int)files.size();
     int n = 0, at = 0;
     for (size_t i = (size_t)first; i < files.size() && n < idxCount; ++i) {
@@ -291,7 +296,7 @@ int XPLMGetDatai(XPLMDataRef r) { return r == (void*)81 ? g_xpChangeMode : r == 
 XPLMDataTypeID XPLMGetDataRefTypes(XPLMDataRef r) { return r == (void*)77 ? xplmType_Int : xplmType_Int | xplmType_Float | xplmType_Double; }
 static int g_slpWritable = 1;   // HARNESS_EDGES: X-Plane's base sea-level pressure read-only
 int XPLMCanWriteDataRef(XPLMDataRef r) { return r == (void*)86 ? g_slpWritable : 1; }
-void XPLMSetDataf(XPLMDataRef r, float v) { if (r == (void*)82) g_xpVariability = v; if (r == (void*)84) g_baseRain = v; if (r == (void*)85) g_baseVis = v; if (r == (void*)86) g_baseSlp = v; if (r == (void*)87) g_ambStrength = v; if (r == (void*)88) g_ambMinimum = v; }
+void XPLMSetDataf(XPLMDataRef r, float v) { if (r == (void*)89) { g_snowNowX = v; ++g_snowSets; } if (r == (void*)90) { g_frictionX = v; if (v >= 7) ++g_frozenSets; } if (r == (void*)82) g_xpVariability = v; if (r == (void*)84) g_baseRain = v; if (r == (void*)85) g_baseVis = v; if (r == (void*)86) g_baseSlp = v; if (r == (void*)87) g_ambStrength = v; if (r == (void*)88) g_ambMinimum = v; }
 void XPLMSetDatad(XPLMDataRef, double) {}
 int XPLMGetDatavi(XPLMDataRef, int* v, int, int n) { for (int i = 0; i < n; ++i) v[i] = 0; return n; }
 int XPLMCountDataRefs(void) { return 2; }
@@ -313,6 +318,7 @@ void XPLMMapProject(XPLMMapProjectionID, double la, double lo, float* x, float* 
 
 // ---------------- mock libcurl ----------------
 struct Easy { long status = 200; std::string url, range; size_t (*wf)(char*, size_t, size_t, void*) = nullptr; void* wd = nullptr; };
+static std::atomic<double> g_snowDepthM{0.0};
 static std::atomic<int> g_netRequests{0}, g_fdRequests{0}, g_rangeRequests{0};
 static std::string g_pirepJson;
 static bool g_operaEdge = false;   // HARNESS_SQUARES_EDGE=1: clear sky on both sides of that storm's band (the deep cloud ends against nothing)
@@ -614,7 +620,7 @@ CURLcode curl_easy_perform(CURL* c) {
         // no airport has 3 others within 100 nm here)
         static thread_local std::string b;
         b = "[{\"icaoId\":\"CYZF\",\"lat\":62.4628,\"lon\":-114.4403,\"elev\":206,\"rawOb\":\"CYZF " + utcStamp(20) + " 06009KT 15SM -SN OVC009 M13/M13 A2992 RMK ST8 SLP157\"},"
-            "{\"icaoId\":\"CWMT\",\"lat\":63.1300,\"lon\":-116.9600,\"elev\":270,\"rawOb\":\"CWMT " + utcStamp(20) + " AUTO 09002KT M14/M15 A2996\"},"
+            "{\"icaoId\":\"CWMT\",\"lat\":63.1300,\"lon\":-116.9600,\"elev\":270,\"rawOb\":\"CWMT " + utcStamp(20) + " AUTO 09002KT M14/M15 A2996" + (g_snowDepthM > 0 ? " R27/D" : "") + "\"},"
             "{\"icaoId\":\"CYWE\",\"lat\":64.1908,\"lon\":-114.0770,\"elev\":368,\"rawOb\":\"CYWE " + utcStamp(20) + " 06010KT 9SM -SN BKN130 M15/M17 A2994\"},"
             "{\"icaoId\":\"CWID\",\"lat\":61.2000,\"lon\":-112.0000,\"elev\":250,\"rawOb\":\"CWID " + utcStamp(20) + " AUTO 03001KT M12/M13 A" + g_cwidAlt + "\"},"
             "{\"icaoId\":\"CYHY\",\"lat\":60.8397,\"lon\":-115.7830,\"elev\":165,\"rawOb\":\"CYHY " + utcStamp(20) + " 18003KT 3SM -SN OVC009 M12/M13 A2990\"}]";
@@ -629,6 +635,13 @@ CURLcode curl_easy_perform(CURL* c) {
                           "\"wind_gusts_10m\":[20.2],\"visibility\":[24140],\"precipitation\":[0.1],\"snowfall\":[0],\"weather_code\":[51]}}";
         std::string b = "[";
         for (int k = 0; k < 9; ++k) b += (k ? "," : "") + one;
+        b += "]";
+        e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
+    }
+    if (e->url.find("hourly=snow_depth") != std::string::npos) {   // 5.1.16: 30 cm of old snow everywhere, or what a test sets
+        const long t = (long)std::time(nullptr);
+        std::string b = "[";
+        for (int k = 0; k < 9; ++k) b += std::string(k ? "," : "") + "{\"elevation\":200.0,\"hourly\":{\"time\":[" + std::to_string(t) + "],\"snow_depth\":[" + std::to_string(g_snowDepthM.load()) + "]}}";
         b += "]";
         e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
     }
@@ -1714,6 +1727,76 @@ static int runHighDeck() {
 
 // HARNESS_AUTOHAZE (5.1.15): AutoHaze (FlyWithLua) writes X-Plane's base visibility every frame in its Live mode with the override ticked.
 // WXPlane must leave it to AutoHaze after one try, still raise a low preset AutoHaze does not write, and do as before without AutoHaze.
+// HARNESS_SNOW (5.1.16): snow on the ground and on runways. WXPlane must never write either while X-Plane's real weather is on or another
+// add-on sets the snow; without them the models' snow depth shows, X-Plane's own value comes back at the end, and the runway is looked at
+// again on arrival at another airport.
+static int runSnow() {
+    const char* kCfg = hpath("WXPlane.cfg");
+    { FILE* f = std::fopen(kCfg, "w"); std::fputs("config_version = 32\nmanual_refresh_gap_s = 0\nradar = 0\nstartup_delay_s = 0\nstartup_wait_fps = 0\nstartup_staged = 0\nmax_age_hours = 40\nrealistic_turbulence = 0\n", f); std::fclose(f); }
+    g_sparse = true; g_loadingFlag = 0; g_snowDepthM = 0.30;
+    g_lat = 62.4628; g_lon = -114.4403; g_elev = 206; g_agl = 0;   // at CYZF: -SN, -13 C
+    char n[256], s[256], d[256];
+    float xpSnow = -1;   // X-Plane writing its own value every frame, -1: not
+    auto run = [&](double sec, auto until) {
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < sec; ++i) {
+            if (xpSnow >= 0) g_snowNowX = xpSnow;
+            g_cb(1, 1, i, nullptr);
+            if (until()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return false;
+    };
+    auto never = [] { return false; };
+    g_xpWxSource = 1; g_xpChangeMode = 7; g_snowNowX = 0.33f;   // X-Plane's real weather on, with its own snow
+    CHECK(XPluginStart(n, s, d) == 1);
+    CHECK(XPluginEnable() == 1);
+    CHECK(run(25, [] { return g_logAll.find("] update (+") != std::string::npos; }));
+    run(6, [&] { g_xpWxSource = 1; g_xpChangeMode = 7; return false; });
+    std::printf("[snow] X-Plane's real weather on: %d snow writes, %d snow/ice runway writes, cover %.2f\n", g_snowSets, g_frozenSets, g_snowNowX);
+    CHECK(g_snowSets == 0 && g_frozenSets == 0 && g_snowNowX == 0.33f);
+
+    g_xpWxSource = 3; g_xpChangeMode = 3; g_snowNowX = 0.05f;   // off: WXPlane's turn
+    CHECK(run(15, [] { return g_snowNowX > 0.7f; }));
+    xpSnow = 0.05f; run(2, never);                             // X-Plane works on the same value: WXPlane's is there at the end of each frame
+    std::printf("[snow] real weather off, 30 cm: cover %.2f, runway state %.0f\n", g_snowNowX, g_frictionX);
+    CHECK(g_snowNowX > 0.7f && g_snowNowX <= 0.8f && g_frictionX == 7);   // and light snow at -13 C on the runway
+    xpSnow = -1;
+
+    for (const char* add : {"xa-snow", "FlyWithLua", "XPPython3"}) {   // other add-ons that set the snow: WXPlane lets go and stays off it
+        g_luaScripts = {"SnowDepth.lua"}; g_pyPlugins = {"PI_NOAAWeather.py", "PI_Other.py"};
+        g_otherPlugin = add;
+        g_otherPath = std::string(add) == "FlyWithLua" ? "Resources/plugins/FlyWithLua/64/win.xpl" : std::string(add) == "XPPython3" ? "X-Plane 12/Resources/plugins/XPPython3/win_x64/XPPython3.xpl" : "";
+        g_logAll.clear();
+        const bool saw = run(18, [] { return g_logAll.find("leaves snow and ice on the ground to it") != std::string::npos; });
+        run(1.5, never);
+        g_snowNowX = 0.44f; g_snowSets = 0;
+        run(3, never);
+        std::printf("[snow] with %s: seen %d, %d writes, cover %.2f\n", add, saw, g_snowSets, g_snowNowX);
+        CHECK(saw && g_snowSets == 0 && g_snowNowX == 0.44f);
+        g_otherPlugin.clear(); g_otherPath.clear(); g_luaScripts.clear(); g_pyPlugins.clear();
+        g_snowNowX = 0.05f;
+        CHECK(run(20, [] { return g_snowSets > 5; }));          // gone: WXPlane's again
+    }
+    // on to CWMT, 70 nm away (no snow falling, -14 C): X-Plane has turned the runway to snow under WXPlane's snow cover
+    g_logAll.clear(); g_agl = 1500;
+    for (int k = 1; k <= 3; ++k) { g_lat = 62.4628 + (63.13 - 62.4628) * k / 3; g_lon = -114.4403 + (-116.96 + 114.4403) * k / 3; run(2.5, never); }
+    g_agl = 200; g_frictionX = 8;
+    const bool arr = run(75, [] { return g_logAll.find("arriving at CWMT") != std::string::npos; });
+    run(3, never);
+    std::printf("[snow] arrival at CWMT looked at: %d, runway state %.0f\n", arr, g_frictionX);
+    CHECK(arr && g_frictionX == 0);
+    g_xpWxSource = 1; g_snowSets = 0; g_snowNowX = 0.61f; g_frictionX = 8; g_frozenSets = 0; run(5, never);   // real weather switched on in flight
+    CHECK(g_snowSets == 0 && g_snowNowX == 0.61f && g_frictionX == 8);   // from the first frame on, and the runway snow is X-Plane's too
+    g_xpWxSource = 3; g_snowNowX = 0.07f; CHECK(run(5, [] { return g_snowSets > 5; }));
+    XPluginDisable();
+    std::printf("[snow] switched off: cover %.2f\n", g_snowNowX);
+    CHECK(std::fabs(g_snowNowX - 0.07f) < 1e-4f);              // X-Plane's own value back
+    XPluginStop();
+    std::printf(g_fail ? "HARNESS_SNOW FAILED (%d)\n" : "HARNESS_SNOW OK (%d failures)\n", g_fail);
+    return g_fail ? 1 : 0;
+}
+
 static int runAutoHaze() {
     const char* kCfg = hpath("WXPlane.cfg");
     { FILE* f = std::fopen(kCfg, "w"); std::fputs("config_version = 32\nmanual_refresh_gap_s = 0\nradar = 0\nstartup_delay_s = 0\nstartup_wait_fps = 0\nstartup_staged = 0\nmax_age_hours = 40\nrealistic_turbulence = 0\nuse_atis = 0\n", f); std::fclose(f); }
@@ -2152,6 +2235,7 @@ int main() {
     if (std::getenv("HARNESS_HIGHDECK")) return runHighDeck();
     if (std::getenv("HARNESS_MIST")) return runMist();
     if (std::getenv("HARNESS_AUTOHAZE")) return runAutoHaze();
+    if (std::getenv("HARNESS_SNOW")) return runSnow();
     if (std::getenv("HARNESS_VISCAL")) return runViscal();
     if (std::getenv("HARNESS_APPROACH") || std::getenv("HARNESS_APPROACH_OLD") || std::getenv("HARNESS_APPROACH_GRADIENT")) return runApproach();
     if (std::getenv("HARNESS_HIGHFIELD")) return runHighField();

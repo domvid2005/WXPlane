@@ -3,6 +3,8 @@
 void XPLMDebugString(const char*);
 void XPLMGetPrefsPath(char*);
 const char* XPLMGetDirectorySeparator(void);
+typedef int XPLMHostApplicationID;
+void XPLMGetVersions(int* outXPlaneVersion, int* outXPLMVersion, XPLMHostApplicationID* outHostID);
 int XPLMGetDirectoryContents(const char* inDirectoryPath, int inFirstReturn, char* outFileNames, int inFileNameBufSize, char** outIndices, int inIndexCount, int* outTotalFiles, int* outReturnedFiles);
 char* XPLMExtractFileAndPath(char*);
 typedef void* XPLMCommandRef;
