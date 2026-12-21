@@ -107,7 +107,8 @@ static double g_elev = 0;
 double XPLMGetDatad(XPLMDataRef r) { return r == (void*)10 ? g_lat : r == (void*)78 ? g_elev : g_lon; }
 static std::string g_logAll;
 static int g_regenCalls = 0;
-XPLMCommandRef XPLMFindCommand(const char* n) { return std::strcmp(n, "sim/operation/regen_weather") == 0 ? (void*)0x77 : nullptr; }
+static bool g_autoHaze = false;   // HARNESS_AUTOHAZE: AutoHaze's command exists
+XPLMCommandRef XPLMFindCommand(const char* n) { if (g_autoHaze && std::strcmp(n, "AutoHaze/open_settings") == 0) return (void*)0x78; return std::strcmp(n, "sim/operation/regen_weather") == 0 ? (void*)0x77 : nullptr; }
 void XPLMCommandOnce(XPLMCommandRef r) { if (r == (void*)0x77) ++g_regenCalls; }
 static std::thread::id g_harnessMain = std::this_thread::get_id();
 static int g_offThreadXplm = 0;   // 5.1.14: X-Plane may only be called from its main thread
@@ -1708,6 +1709,54 @@ static int runHighDeck() {
     return g_fail ? 1 : 0;
 }
 
+// HARNESS_AUTOHAZE (5.1.15): AutoHaze (FlyWithLua) writes X-Plane's base visibility every frame in its Live mode with the override ticked.
+// WXPlane must leave it to AutoHaze after one try, still raise a low preset AutoHaze does not write, and do as before without AutoHaze.
+static int runAutoHaze() {
+    const char* kCfg = hpath("WXPlane.cfg");
+    { FILE* f = std::fopen(kCfg, "w"); std::fputs("config_version = 32\nmanual_refresh_gap_s = 0\nradar = 0\nstartup_delay_s = 0\nstartup_wait_fps = 0\nstartup_staged = 0\nmax_age_hours = 40\nrealistic_turbulence = 0\nuse_atis = 0\n", f); std::fclose(f); }
+    g_sparse = true; g_loadingFlag = 0; g_autoHaze = true;
+    g_lat = 62.4628; g_lon = -114.0; g_elev = 1500; g_agl = 1300;
+    char n[256], s[256], d[256];
+    float haze = -1;   // what AutoHaze writes every frame (sm), -1: not writing
+    int k = 0, raised = 0;
+    auto update = [&] {
+        g_lon = -114.0 + 0.02 * k;
+        g_logAll.clear();
+        if (k++ > 0) g_menuHandler(nullptr, (void*)(intptr_t)2);
+        auto frame = [&](int i) { if (haze >= 0) g_baseVis = haze; g_cb(1, 1, i, nullptr); if (haze >= 0 && g_baseVis != haze) ++raised; };
+        auto done = [&] { return g_logAll.find("] update (+") != std::string::npos; };
+        for (int i = 0; i < 1500 && !done(); ++i) { frame(i); std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+        CHECK(done());
+        for (int i = 0; i < 60; ++i) { frame(i); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
+    };
+    const std::string yields = "WXPlane leaves it to AutoHaze";
+    g_baseVis = 2.0f;                                  // a hazy preset; AutoHaze loaded, its override off
+    CHECK(XPluginStart(n, s, d) == 1);
+    CHECK(XPluginEnable() == 1);
+    update();
+    CHECK(g_baseVis == 10.0f && g_logAll.find(yields) == std::string::npos);   // the preset is raised as always
+    haze = 4.0f;                                       // its override on: 4 sm every frame
+    std::string all;
+    for (int i = 0; i < 5; ++i) { update(); all += g_logAll; }
+    std::printf("[autohaze] WXPlane overwrote AutoHaze's 4 sm %d time(s); yields: %s\n", raised, all.find(yields) != std::string::npos ? "yes" : "no");
+    CHECK(raised == 0 && all.find(yields) != std::string::npos && g_baseVis == 4.0f);
+    XPluginReceiveMessage(0, 103, nullptr);            // a new flight: one try, then left again
+    all.clear(); raised = 0;
+    for (int i = 0; i < 4; ++i) { update(); all += g_logAll; }
+    std::printf("[autohaze] after a new flight: overwrote %d time(s)\n", raised);
+    CHECK(raised == 1 && all.find(yields) != std::string::npos);
+    g_autoHaze = false; XPluginReceiveMessage(0, 103, nullptr); raised = 0;   // the same without AutoHaze: raised each time, as before
+    for (int i = 0; i < 3; ++i) update();
+    std::printf("[autohaze] without AutoHaze: raised %d of 3 times\n", raised);
+    CHECK(raised == 3);
+    haze = -1; XPluginDisable();
+    std::printf("[autohaze] switched off: base visibility %.1f sm\n", g_baseVis);
+    CHECK(g_baseVis == 2.0f);                          // the preset's own value, not AutoHaze's
+    XPluginStop();
+    std::printf(g_fail ? "HARNESS_AUTOHAZE FAILED (%d)\n" : "HARNESS_AUTOHAZE OK (%d failures)\n", g_fail);
+    return g_fail ? 1 : 0;
+}
+
 // 5.1.15 (forum, 2026-12-16: stripes of fog on the ground seen from cruise): one airport in mist among clear ones. Its low visibility
 // must hold near it and ease off with distance, with no hard steps between neighbouring records.
 static int runMist() {
@@ -2099,6 +2148,7 @@ int main() {
     if (std::getenv("HARNESS_SKIRT")) return runSkirt();
     if (std::getenv("HARNESS_HIGHDECK")) return runHighDeck();
     if (std::getenv("HARNESS_MIST")) return runMist();
+    if (std::getenv("HARNESS_AUTOHAZE")) return runAutoHaze();
     if (std::getenv("HARNESS_VISCAL")) return runViscal();
     if (std::getenv("HARNESS_APPROACH") || std::getenv("HARNESS_APPROACH_OLD") || std::getenv("HARNESS_APPROACH_GRADIENT")) return runApproach();
     if (std::getenv("HARNESS_HIGHFIELD")) return runHighField();

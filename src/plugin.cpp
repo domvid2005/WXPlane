@@ -3459,6 +3459,12 @@ struct RegionSaved {
     float slpPa = 0;
 };
 RegionSaved g_regionSaved;
+// AutoHaze (a FlyWithLua script) sets X-Plane's haze through its private scattering controls, which WXPlane never touches. In its Live mode,
+// with "Override XP12 visibility" ticked, it also writes X-Plane's base visibility every frame, which baseSteady raises to 10 sm.
+static bool g_autoHazeVis = false, g_visRaised = false;   // this flight: the base visibility is AutoHaze's / WXPlane raised it once
+bool autoHazeLoaded() {   // known by its settings command (AutoHaze 2.3 and later); scripts load after the aircraft, so looked up each time
+    return XPLMFindCommand("AutoHaze/open_settings") != nullptr;
+}
 static int g_slpFights = 0;   // times X-Plane put its base sea-level pressure back after WXPlane wrote it, this flight
 bool g_rwHaveW = false, g_rwHaveT = false, g_rwHaveTro = false;
 std::time_t g_rwLast = 0;
@@ -3616,9 +3622,17 @@ void baseSteady() {
     }
     if (drVis && XPLMCanWriteDataRef(drVis) && visTries < kMaxClears) {
         const float v = XPLMGetDataf(drVis);
-        if (std::isfinite(v) && v >= 0.0f && v < 10.0f) {
+        // 5.1.15: it came straight back after WXPlane raised it and AutoHaze is loaded: it is AutoHaze's, and WXPlane leaves it alone
+        // (before, the two overwrote each other, up to 6 times a session). A low preset AutoHaze does not write is still raised.
+        if (std::isfinite(v) && v >= 0.0f && v < 10.0f && !g_autoHazeVis && g_visRaised && autoHazeLoaded()) {
+            g_autoHazeVis = true;
+            if (g_regionSaved.vis && std::fabs(g_regionSaved.visSm - v) < 0.05f) g_regionSaved.vis = false;   // what was saved was AutoHaze's, not the preset's
+            logf("AutoHaze sets X-Plane's base visibility (%.1f sm): WXPlane leaves it to AutoHaze; the reports' visibility still comes from WXPlane", v);
+        }
+        if (std::isfinite(v) && v >= 0.0f && v < 10.0f && !g_autoHazeVis) {
             if (!g_regionSaved.vis) { g_regionSaved.vis = true; g_regionSaved.visSm = v; }
             XPLMSetDataf(drVis, 10.0f);
+            g_visRaised = true;
             ++visTries;
             logf("X-Plane's own base visibility (%.1f sm) raised to 10 sm while WXPlane sets the weather (put back when it is switched off)", v);
         }
@@ -4101,6 +4115,7 @@ void loadTick(bool staged) {
         const double gapS = std::max(0.25, std::chrono::duration<double>(now - pAt).count()), jumpNm = valid ? wx::distNm(lat, lon, pLat, pLon) : 0.0;
         if (valid && (pLat != 0 || pLon != 0) && g_firstApplyDone && jumpNm > 20.0 && jumpNm / (gapS / 3600.0) > 2500.0) {
             logf("the aircraft jumped %.0f nm: new weather for the new place", jumpNm);
+            g_autoHazeVis = g_visRaised = false;
             g_slpFights = 0;   // 5.1.14: X-Plane puts its base pressure back to 1013.6 hPa at every new flight; 6 a session ran out on the 4th flight (2026-12-09)
             g_load.start("New location");
             g_loadFetchIssued = false;
@@ -4963,7 +4978,7 @@ PLUGIN_API void XPluginDisable(void) {
 #define XPLM_MSG_PLANE_LOADED 102
 #endif
 PLUGIN_API void XPluginReceiveMessage(XPLMPluginID, int msg, void* param) {
-    if (msg == 103 /* XPLM_MSG_AIRPORT_LOADED: a new flight */) g_slpFights = 0;
+    if (msg == 103 /* XPLM_MSG_AIRPORT_LOADED: a new flight */) { g_slpFights = 0; g_autoHazeVis = g_visRaised = false; }
 #ifndef WX_HARNESS
     if (msg == XPLM_MSG_PLANE_LOADED && (intptr_t)param == 0) wx::xpui::tabletPlaneLoaded();   // the AviTab tab keeps drawing over AviTab
     // XPTablet (or any plugin) asking for the weather window's contents on a screen of its own: see embed.h

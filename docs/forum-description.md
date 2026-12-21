@@ -17,6 +17,7 @@ Free. No accounts and no API keys. Windows, macOS and Linux.
 ## New in 5.1.15
 
 - **No more stripes of fog on the ground from cruise height:** an airport's mist, haze or fog now stays near it, and visibility eases smoothly from one area to the next instead of stepping at hard edges.
+- **Works alongside AutoHaze:** WXPlane no longer overwrites the base visibility AutoHaze sets.
 
 ## New in 5.1.14
 
