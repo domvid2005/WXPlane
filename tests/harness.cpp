@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <atomic>
 #include <map>
 #include <unistd.h>
 #include <cstdlib>
@@ -312,7 +313,7 @@ void XPLMMapProject(XPLMMapProjectionID, double la, double lo, float* x, float* 
 
 // ---------------- mock libcurl ----------------
 struct Easy { long status = 200; std::string url, range; size_t (*wf)(char*, size_t, size_t, void*) = nullptr; void* wd = nullptr; };
-static int g_netRequests = 0, g_fdRequests = 0, g_rangeRequests = 0;
+static std::atomic<int> g_netRequests{0}, g_fdRequests{0}, g_rangeRequests{0};
 static std::string g_pirepJson;
 static bool g_operaEdge = false;   // HARNESS_SQUARES_EDGE=1: clear sky on both sides of that storm's band (the deep cloud ends against nothing)
 static bool g_operaFront = false;  // HARNESS_FRONT: the storm band's echo (cores to 55 dBZ) but a winter front: rain in the model, no thunder reported (Dublin 2026-11-23)
@@ -400,6 +401,8 @@ static int g_operaTiles = 0;
 static bool g_operaDown = false;
 static bool g_operaMainDead = false;   // the main bucket (CloudFerro) does not answer: the backup (ECMWF) has the composites   // the feed stalled 4 h 48 min ago: composites answer 404, the listing names the last one
 static std::string operaTileFor(uint64_t off);
+// several worker threads download at once: the replies are built per thread (shared, two downloads at the same moment spoilt each other's
+// reply, and a scenario failed now and then with "unexpected response from aviationweather.gov")
 CURLcode curl_easy_perform(CURL* c) {
     Easy* e = (Easy*)c;
     ++g_netRequests;
@@ -411,7 +414,7 @@ CURLcode curl_easy_perform(CURL* c) {
             std::time_t last = ((std::time(nullptr) - 288 * 60) / 300) * 300;
             std::tm g{}; gmtime_r(&last, &g);
             char k[200]; std::snprintf(k, sizeof k, "<ListBucketResult><Contents><Key>x/OPERA@%04d%02d%02dT%02d%02d@0@DBZH.tiff</Key></Contents></ListBucketResult>", g.tm_year + 1900, g.tm_mon + 1, g.tm_mday, g.tm_hour, g.tm_min);
-            static std::string b; b = g_operaDown ? std::string(k) : std::string("<ListBucketResult/>");
+            static thread_local std::string b; b = g_operaDown ? std::string(k) : std::string("<ListBucketResult/>");
             e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
         }
         if (g_operaDown) { e->status = 404; return 0; }
@@ -579,7 +582,7 @@ CURLcode curl_easy_perform(CURL* c) {
         e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
     }
     if (g_florida && e->url.find("aviationweather.gov/api/data/metar?bbox") != std::string::npos) {
-        static std::string b;
+        static thread_local std::string b;
         b = "[{\"icaoId\":\"KFLL\",\"lat\":26.0726,\"lon\":-80.1527,\"elev\":3,\"rawOb\":\"KFLL " + utcStamp(20) + " 16007KT 10SM FEW021 SCT160 BKN210 28/23 A2998\"},"
             "{\"icaoId\":\"KFXE\",\"lat\":26.1973,\"lon\":-80.1707,\"elev\":4,\"rawOb\":\"KFXE " + utcStamp(20) + (g_mist ? " 15008KT 2SM BR FEW025 24/23 A2998\"}," : " 15008KT 10SM FEW025 28/22 A2998\"},") +
             "{\"icaoId\":\"KHWO\",\"lat\":26.0012,\"lon\":-80.2407,\"elev\":3,\"rawOb\":\"KHWO " + utcStamp(20) + " 16006KT 10SM FEW020 28/23 A2998\"},"
@@ -590,7 +593,7 @@ CURLcode curl_easy_perform(CURL* c) {
         e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
     }
     if (g_mildura && e->url.find("aviationweather.gov/api/data/metar?bbox") != std::string::npos) {
-        static std::string b;
+        static thread_local std::string b;
         b = "[{\"icaoId\":\"YMIA\",\"lat\":-34.2292,\"lon\":142.0858,\"elev\":53,\"rawOb\":\"YMIA " + utcStamp(20) + " AUTO 01009KT 1200 +SHRA SCT004 BKN013 BKN019 21/21 Q1009\"}]";
         e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
     }
@@ -609,7 +612,7 @@ CURLcode curl_easy_perform(CURL* c) {
     if (g_sparse && e->url.find("aviationweather.gov/api/data/metar?bbox") != std::string::npos) {
         // CYZF as reported on 2026-11-26 at 11Z; CWID's altimeter setting is wrong by about 15 hPa (the check against the model must catch it:
         // no airport has 3 others within 100 nm here)
-        static std::string b;
+        static thread_local std::string b;
         b = "[{\"icaoId\":\"CYZF\",\"lat\":62.4628,\"lon\":-114.4403,\"elev\":206,\"rawOb\":\"CYZF " + utcStamp(20) + " 06009KT 15SM -SN OVC009 M13/M13 A2992 RMK ST8 SLP157\"},"
             "{\"icaoId\":\"CWMT\",\"lat\":63.1300,\"lon\":-116.9600,\"elev\":270,\"rawOb\":\"CWMT " + utcStamp(20) + " AUTO 09002KT M14/M15 A2996\"},"
             "{\"icaoId\":\"CYWE\",\"lat\":64.1908,\"lon\":-114.0770,\"elev\":368,\"rawOb\":\"CYWE " + utcStamp(20) + " 06010KT 9SM -SN BKN130 M15/M17 A2994\"},"
@@ -646,7 +649,7 @@ CURLcode curl_easy_perform(CURL* c) {
     }
     if (g_operaStorm && e->url.find("aviationweather.gov/api/data/metar?") != std::string::npos) {
         // Madrid in the rain band, and a field on either side of the band with a different sky
-        static std::string b;
+        static thread_local std::string b;
         if (g_operaLight) {
             b = "[{\"icaoId\":\"LEMD\",\"lat\":40.4722,\"lon\":-3.5608,\"elev\":609,\"rawOb\":\"LEMD " + utcStamp(20) + " 24008KT 8000 -RA FEW006 BKN025 06/04 Q1021\"},"
                 "{\"icaoId\":\"LETO\",\"lat\":40.4967,\"lon\":-3.4458,\"elev\":617,\"rawOb\":\"LETO " + utcStamp(20) + " 23008KT 9000 -RA FEW006 SCT020 BKN030 06/04 Q1021\"},"
@@ -663,13 +666,13 @@ CURLcode curl_easy_perform(CURL* c) {
         e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
     }
     if (!g_operaHead.empty() && e->url.find("aviationweather.gov/api/data/metar?") != std::string::npos) {   // Madrid
-        static std::string b;
+        static thread_local std::string b;
         b = "[{\"icaoId\":\"LEMD\",\"lat\":40.4722,\"lon\":-3.5608,\"elev\":609,\"rawOb\":\"LEMD " + utcStamp(90) + (g_skirt ? " 24012KT 9999 +TSRA FEW015CB BKN020 12/10 Q1008\"}," : " 24012KT 9999 -RA BKN020 OVC040 12/10 Q1008\"},") +
             "{\"icaoId\":\"LETO\",\"lat\":40.4967,\"lon\":-3.4458,\"elev\":617,\"rawOb\":\"LETO " + utcStamp(90) + " 23010KT 9999 -RA BKN025 12/10 Q1008\"}]";
         e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
     }
     if (g_highField && e->url.find("aviationweather.gov/api/data/metar?bbox") != std::string::npos) {   // HARNESS_HIGHFIELD: the Denver area on a cold morning
-        static std::string b;
+        static thread_local std::string b;
         b = "[{\"icaoId\":\"KDEN\",\"lat\":39.8617,\"lon\":-104.6731,\"elev\":1655,\"rawOb\":\"KDEN " + utcStamp(20) + " 02006KT 10SM FEW120 M15/M20 Q1020\"},"
             "{\"icaoId\":\"KAPA\",\"lat\":39.5701,\"lon\":-104.8493,\"elev\":1793,\"rawOb\":\"KAPA " + utcStamp(20) + " 36005KT 10SM FEW120 M14/M19 Q1020\"},"
             "{\"icaoId\":\"KBJC\",\"lat\":39.9088,\"lon\":-105.1172,\"elev\":1724,\"rawOb\":\"KBJC " + utcStamp(20) + " 01004KT 10SM FEW120 M15/M20 Q1020\"},"
@@ -677,7 +680,7 @@ CURLcode curl_easy_perform(CURL* c) {
         e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
     }
     if (e->url.find("metar?ids=35D,K35D&") != std::string::npos) {   // the airport search: NOAA knows the field as K35D
-        static std::string b;
+        static thread_local std::string b;
         b = "[{\"icaoId\":\"K35D\",\"lat\":42.47,\"lon\":-85.93,\"elev\":204,\"rawOb\":\"K35D " + utcStamp(20) + " AUTO 27008KT 10SM CLR 08/M01 A3002 RMK AO2\"}]";
         e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
     }
@@ -2036,7 +2039,7 @@ static int runTurb() {
     CHECK(g_turbArr[3] < g_turbArr[9] && g_turbArr[12] >= g_turbArr[11] - 0.05f);
     // only the needed levels were downloaded (+-9,500 ft around 33,000 and the ones just beyond), by byte range
     const size_t gtgnBytes = g_gtgnFile.size();
-    std::printf("[turb]   range requests so far %d\n", g_rangeRequests);
+    std::printf("[turb]   range requests so far %d\n", g_rangeRequests.load());
     CHECK(g_logAll.find("GTGN: " + g_gtgnName + " valid") != std::string::npos);
     CHECK(g_logAll.find("ECMWF:") == std::string::npos);   // deep inside GTGN coverage: ECMWF not downloaded
     (void)gtgnBytes;
