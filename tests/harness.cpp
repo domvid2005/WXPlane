@@ -625,6 +625,12 @@ CURLcode curl_easy_perform(CURL* c) {
             "{\"icaoId\":\"CYWE\",\"lat\":64.1908,\"lon\":-114.0770,\"elev\":368,\"rawOb\":\"CYWE " + utcStamp(20) + " 06010KT 9SM -SN BKN130 M15/M17 A2994\"},"
             "{\"icaoId\":\"CWID\",\"lat\":61.2000,\"lon\":-112.0000,\"elev\":250,\"rawOb\":\"CWID " + utcStamp(20) + " AUTO 03001KT M12/M13 A" + g_cwidAlt + "\"},"
             "{\"icaoId\":\"CYHY\",\"lat\":60.8397,\"lon\":-115.7830,\"elev\":165,\"rawOb\":\"CYHY " + utcStamp(20) + " 18003KT 3SM -SN OVC009 M12/M13 A2990\"}]";
+        if (g_snowDepthM > 0 && e->url.find("hours=2") != std::string::npos) {   // NOAA's cap of 400 reports: 2 hours of a wide area come without CYZF
+            double la0 = 0, lo0 = 0, la1 = 0, lo1 = 0;
+            std::sscanf(e->url.c_str() + e->url.find("bbox=") + 5, "%lf,%lf,%lf,%lf", &la0, &lo0, &la1, &lo1);
+            const size_t c = b.find("{\"icaoId\":\"CWMT\"");
+            if (la1 - la0 > 2.0 && c != std::string::npos) b = "[" + b.substr(c);
+        }
         e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
     }
     if (g_oceanModel && e->url.find("api.open-meteo.com") != std::string::npos && e->url.find("cloud_cover_1000hPa") != std::string::npos) {
@@ -1754,6 +1760,7 @@ static int runSnow() {
     CHECK(XPluginEnable() == 1);
     CHECK(run(25, [] { return g_logAll.find("] update (+") != std::string::npos; }));
     run(6, [&] { g_xpWxSource = 1; g_xpChangeMode = 7; return false; });
+    { bool own = false; for (const auto& c : g_calls) if (c.where == "CYZF" || (!c.airport && wx::distNm(c.lat, c.lon, 62.4628, -114.4403) < 0.3)) own = true; CHECK(own); }   // the aircraft's own airport is there
     std::printf("[snow] X-Plane's real weather on: %d snow writes, %d snow/ice runway writes, cover %.2f\n", g_snowSets, g_frozenSets, g_snowNowX);
     CHECK(g_snowSets == 0 && g_frozenSets == 0 && g_snowNowX == 0.33f);
 

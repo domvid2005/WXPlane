@@ -13,7 +13,7 @@
 
 namespace wx {
 
-std::string awcMetarUrl(double lat, double lon, double searchNm) {
+std::string awcMetarUrl(double lat, double lon, double searchNm, bool history) {
     double dLat = searchNm / 60.0;
     double cosLat = std::cos(lat * 3.14159265358979323846 / 180.0);
     double dLon = searchNm / (60.0 * (cosLat < 0.1 ? 0.1 : cosLat));
@@ -21,8 +21,8 @@ std::string awcMetarUrl(double lat, double lon, double searchNm) {
     double minLon = std::max(-180.0, lon - dLon), maxLon = std::min(180.0, lon + dLon);
     char buf[256];
     std::snprintf(buf, sizeof buf,
-                  "https://aviationweather.gov/api/data/metar?bbox=%.3f,%.3f,%.3f,%.3f&format=json&hours=2",
-                  minLat, minLon, maxLat, maxLon);
+                  "https://aviationweather.gov/api/data/metar?bbox=%.3f,%.3f,%.3f,%.3f&format=json%s",
+                  minLat, minLon, maxLat, maxLon, history ? "&hours=2" : "");
     return buf;
 }
 
@@ -209,6 +209,14 @@ double remarkPrecipEndedMinAgo(const std::string& raw, int obsMinute, bool* froz
         if (best < 0 || ago < best) best = ago;
     }
     return best;
+}
+
+void mergeHistory(std::vector<Station>& all, std::vector<Station> near30) {
+    for (auto& h : near30) {
+        auto it = std::find_if(all.begin(), all.end(), [&](const Station& s) { return s.icao == h.icao; });
+        if (it == all.end()) all.push_back(std::move(h));
+        else if (h.obsTime >= it->obsTime) *it = std::move(h);
+    }
 }
 
 void foldReportHistory(std::vector<Station>& st) {

@@ -326,6 +326,13 @@ int main() {
     CHECK(parseDatisJson("[{\"airport\":\"KJFK\",\"type\":\"dep\",\"code\":\"B\",\"datis\":\"DEP TEXT\"},{\"airport\":\"KJFK\",\"type\":\"arr\",\"code\":\"B\",\"datis\":\"ARR TEXT\"}]", text) && text == "ARR TEXT");
     CHECK(!parseDatisJson("{\"error\":\"not found\"}", text));
     CHECK(awcMetarUrl(37.6, -122.4, 120).find("bbox=35.600,") != std::string::npos);
+    CHECK(awcMetarUrl(37.6, -122.4, 120).find("hours") == std::string::npos && awcMetarUrl(37.6, -122.4, 30, true).find("&hours=2") != std::string::npos);
+    {   // the history takes the place of the same or an older report, adds what was missing, and never replaces a newer one
+        auto st = [](const char* id, long long t, double ago) { Station s; s.icao = id; s.obsTime = t; s.rainMinAgo = ago; return s; };
+        std::vector<Station> a = {st("KAAA", 100, -1), st("KBBB", 200, -1)};
+        mergeHistory(a, {st("KAAA", 100, 25), st("KBBB", 150, 5), st("KCCC", 90, 0)});
+        CHECK(a.size() == 3 && a[0].rainMinAgo == 25 && a[1].rainMinAgo == -1 && a[2].icao == "KCCC");
+    }
 
     // --- model: fog + low overcast at a 3 m elevation station, even though the "aircraft" is irrelevant here
     Config cfg;

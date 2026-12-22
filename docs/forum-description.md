@@ -16,6 +16,7 @@ Free. No accounts and no API keys. Windows, macOS and Linux.
 
 ## New in 5.1.16
 
+- **No more missing airports:** in areas with many frequently reporting stations, some airports could be left out, even the one you were at. Every airport in range is now included.
 - **Snow on the ground:** old snow now shows, from the weather models' snow depth. WXPlane leaves the snow alone while X-Plane's real weather is on or another snow add-on is running.
 - **Runways match the airport:** dry, wet, snow or ice, from the airport's own runway report when there is one, otherwise from its rain and snow. Checked again as you approach your destination and with every new report.
 

@@ -2078,7 +2078,7 @@ void dryRunwayTick() {
     else {
         if (!earlyStarted && (lat != 0.0 || lon != 0.0)) {
             earlyStarted = true;
-            const std::string url = wx::awcMetarUrl(lat, lon, 15.0);
+            const std::string url = wx::awcMetarUrl(lat, lon, 15.0, true);
             int gen;
             { std::lock_guard<std::mutex> l(earlyMx); gen = earlyGen; }
             std::thread([url, gen] {

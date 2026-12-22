@@ -189,6 +189,10 @@ FetchResult Fetcher::fetch(const FetchRequest& rq) {
         std::string perr;
         std::vector<Station> all = parseAwcMetarJson(body, &perr);
         if (!perr.empty() && !body.empty()) { res.error = perr; setSvc(kSvcMetar, SvcState::Down, "unreadable answer: " + perr, now); copySvc(res); return res; }
+        if (prevRadius == cfg.searchNm) {   // the reports of the last 2 hours near the aircraft (the runways' rain history); without them the latest reports stand
+            std::string hb, he; long hs = 0;
+            if (httpGet(awcMetarUrl(rq.lat, rq.lon, std::min(30.0, radius), true), hb, hs, he)) mergeHistory(all, parseAwcMetarJson(hb));
+        }
         for (auto& s : all) {
             s.distNm = distNm(rq.lat, rq.lon, s.lat, s.lon);
             if (s.distNm > radius * 1.05) continue;

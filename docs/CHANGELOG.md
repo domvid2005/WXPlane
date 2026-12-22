@@ -1,6 +1,7 @@
 # WXPlane changelog
 
 ## 5.1.16
+- Missing airports: where many automatic stations report every few minutes, airports could be left out of WXPlane's weather without a word, even the one you are parked at, which then got the weather of the next one or none (Hayden, Colorado: light snow reported, no snow and 10 miles shown). NOAA answers with at most 400 reports, and WXPlane asked for 2 hours of them from every airport within 120 nm. It now asks for the latest report of each, and for the last 2 hours only within 30 nm
 - Snow on the ground: X-Plane 12.4.4 and later has its own snow cover, but only with its real weather on, and WXPlane needs that off, so old snow never showed. WXPlane now sets X-Plane's snow cover from the weather models' snow depth at the aircraft (Open-Meteo). X-Plane has one value for the whole scene, so it is what lies around the aircraft and changes slowly along the way. ground_snow = 0 in WXPlane.cfg leaves it to X-Plane
 - WXPlane never touches the snow while X-Plane's real weather is on, or while another add-on that sets it is running (XP SnowState, xa-snow, ActiveSky, XPNOAAWeather, FlyWithLua and Python scripts with "snow" in their name). Where the models have no snow it is left to X-Plane, and X-Plane's own value is put back when WXPlane is switched off
 - Runways on arrival: the runway is now looked at again when you come within 8 nm and below 3,000 ft of another airport, also after starting in the air. It was decided only once, where the flight was loaded
