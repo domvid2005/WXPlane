@@ -306,9 +306,10 @@ SETTINGS
   * Turbulence: clear-air and storm turbulence at every altitude from real
     data and pilot reports.
   * Windshear: gust fronts and microbursts around real convective storms.
-  * Runways: dry when there has been no recent rain; snow or ice when the
-    airport reports it or when it is falling at 0 C or below. Checked where
-    the flight starts and again as you approach another airport.
+  * Runways match the airport: dry, wet, snow or ice, from its runway
+    report when there is one, otherwise from its rain and snow. Checked
+    where the flight starts, as you approach another airport, and with
+    every new report.
   * Snow on the ground, from the weather models' snow depth. Left alone while
     X-Plane's real weather is on or another add-on sets the snow.
   * Updates fade in over 1-2 minutes, so there are no sudden jumps or
@@ -360,9 +361,7 @@ SETTINGS
                                        the airport with the report and correct
                                        it (off by default since 5.1.10)
       ground_snow               (1)    snow on the ground from the weather
-                                       models, and snow or ice on runways
-                                       (the Snow on the ground switch on the
-                                       Settings tab); 0 = left to X-Plane
+                                       models; 0 = left to X-Plane
       local_weather_nm          (15)   an airport's cloud under 1,000 ft and
                                        its shower rain fade out of the area
                                        between this distance and 3 times it

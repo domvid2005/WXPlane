@@ -319,6 +319,7 @@ void XPLMMapProject(XPLMMapProjectionID, double la, double lo, float* x, float* 
 // ---------------- mock libcurl ----------------
 struct Easy { long status = 200; std::string url, range; size_t (*wf)(char*, size_t, size_t, void*) = nullptr; void* wd = nullptr; };
 static std::atomic<double> g_snowDepthM{0.0};
+static std::atomic<bool> g_wetReport{false};
 static std::atomic<int> g_netRequests{0}, g_fdRequests{0}, g_rangeRequests{0};
 static std::string g_pirepJson;
 static bool g_operaEdge = false;   // HARNESS_SQUARES_EDGE=1: clear sky on both sides of that storm's band (the deep cloud ends against nothing)
@@ -620,7 +621,7 @@ CURLcode curl_easy_perform(CURL* c) {
         // no airport has 3 others within 100 nm here)
         static thread_local std::string b;
         b = "[{\"icaoId\":\"CYZF\",\"lat\":62.4628,\"lon\":-114.4403,\"elev\":206,\"rawOb\":\"CYZF " + utcStamp(20) + " 06009KT 15SM -SN OVC009 M13/M13 A2992 RMK ST8 SLP157\"},"
-            "{\"icaoId\":\"CWMT\",\"lat\":63.1300,\"lon\":-116.9600,\"elev\":270,\"rawOb\":\"CWMT " + utcStamp(20) + " AUTO 09002KT M14/M15 A2996" + (g_snowDepthM > 0 ? " R27/D" : "") + "\"},"
+            "{\"icaoId\":\"CWMT\",\"lat\":63.1300,\"lon\":-116.9600,\"elev\":270,\"rawOb\":\"CWMT " + utcStamp(20) + " AUTO 09002KT M14/M15 A2996" + (g_snowDepthM > 0 ? g_wetReport ? " R27/290095" : " R27/D" : "") + "\"},"
             "{\"icaoId\":\"CYWE\",\"lat\":64.1908,\"lon\":-114.0770,\"elev\":368,\"rawOb\":\"CYWE " + utcStamp(20) + " 06010KT 9SM -SN BKN130 M15/M17 A2994\"},"
             "{\"icaoId\":\"CWID\",\"lat\":61.2000,\"lon\":-112.0000,\"elev\":250,\"rawOb\":\"CWID " + utcStamp(20) + " AUTO 03001KT M12/M13 A" + g_cwidAlt + "\"},"
             "{\"icaoId\":\"CYHY\",\"lat\":60.8397,\"lon\":-115.7830,\"elev\":165,\"rawOb\":\"CYHY " + utcStamp(20) + " 18003KT 3SM -SN OVC009 M12/M13 A2990\"}]";
@@ -1786,6 +1787,11 @@ static int runSnow() {
     run(3, never);
     std::printf("[snow] arrival at CWMT looked at: %d, runway state %.0f\n", arr, g_frictionX);
     CHECK(arr && g_frictionX == 0);
+    g_wetReport = true; g_logAll.clear();                       // the next report has the runway wet: taken over without a new approach
+    run(61, never);
+    g_menuHandler(nullptr, (void*)(intptr_t)2);
+    CHECK(run(20, [] { return g_frictionX == 2; }));
+    std::printf("[snow] a new report with a wet runway: state %.0f\n", g_frictionX);
     g_xpWxSource = 1; g_snowSets = 0; g_snowNowX = 0.61f; g_frictionX = 8; g_frozenSets = 0; run(5, never);   // real weather switched on in flight
     CHECK(g_snowSets == 0 && g_snowNowX == 0.61f && g_frictionX == 8);   // from the first frame on, and the runway snow is X-Plane's too
     g_xpWxSource = 3; g_snowNowX = 0.07f; CHECK(run(5, [] { return g_snowSets > 5; }));

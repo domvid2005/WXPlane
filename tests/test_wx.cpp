@@ -1822,10 +1822,16 @@ int main() {
         auto goal = [&](const char* m, double depth) { Station s; s.icao = "KAAA"; s.rawMetar = m; parseReport(m, s.report); s.obsTime = T; std::vector<Station> v = {s}; foldReportHistory(v); return runwayGoal(v[0], (std::time_t)T, 45, depth); };
         CHECK(goal("KAAA 061953Z 27005KT 3SM -SN OVC010 M05/M06 A3000", 0.0).state == 7);
         CHECK(goal("KAAA 061953Z 27005KT 1SM SN OVC010 M05/M06 A3000", 0.10).state == 8 && goal("KAAA 061953Z 27005KT 1/4SM +SN OVC005 M05/M06 A3000", 0.10).state == 9);
-        CHECK(goal("KAAA 061953Z 27005KT 1SM SN OVC010 02/01 A3000", 0.10).state == -1);       // melts on the runway: X-Plane's rain logic
+        CHECK(goal("KAAA 061953Z 27005KT 1SM SN OVC010 02/01 A3000", 0.10).state == 2);        // melts on the runway: wet
         CHECK(goal("KAAA 061953Z 27005KT 3SM -FZRA OVC010 M01/M02 A3000", 0.0).state == 10);
         CHECK(goal("KAAA 061953Z 27025KT 6SM BLSN VCSH OVC010 M05/M06 A3000", 0.3).state < 7);
-        CHECK(goal("KAAA 061953Z 27005KT 3SM RA OVC010 10/09 A3000", 0.0).state == -1);
+        CHECK(goal("KAAA 061953Z 27005KT 3SM RA OVC010 10/09 A3000", 0.0).state == 2);
+        CHECK(goal("KAAA 061953Z 27005KT 6SM -DZ BR OVC010 10/09 A3000", 0.0).state == 1 && goal("KAAA 061953Z 27005KT 1SM +TSRA OVC010CB 20/19 A3000", 0.0).state == 3);
+        CHECK(goal("KAAA 061953Z 27005KT 10SM VCSH OVC040 10/05 A3000", 0.0).state < 1);          // showers near, not at, the airport
+        CHECK(goal("KAAA 061953Z 27005KT 10SM CLR 10/05 A3000 RMK AO2 RAE40", 0.0).state == 1);   // rain ended 13 minutes ago
+        CHECK(goal("KAAA 061953Z 27005KT 10SM CLR M05/M08 A3000 RMK AO2 SNE40", 0.0).state == -1);
+        CHECK(goal("UUEE 061930Z 27005KT 9999 OVC010 05/04 Q1010 R24/290095", 0.0).state == 2 && goal("UUEE 061930Z 27005KT 9999 OVC010 05/04 Q1010 R24/290095", 0.0).reported);
+        CHECK(goal("UUEE 061930Z 27005KT 3000 +RA OVC010 05/04 Q1010 R24/190095", 0.0).state == 3);   // reported damp, but it pours now
         CHECK(goal("KAAA 061953Z 27005KT 9999 OVC010 M05/M06 Q1010 R24/451293", 0.3).reported);
         Station old; old.icao = "KAAA"; old.rawMetar = "KAAA 061953Z 27005KT 3SM -SN OVC010 M05/M06 A3000"; parseReport(old.rawMetar, old.report); old.obsTime = T;
         CHECK(runwayGoal(old, (std::time_t)(T + 4 * 3600), 45, 0).state == -1);                // a four-hour-old report decides nothing

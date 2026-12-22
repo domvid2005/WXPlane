@@ -25,7 +25,7 @@ float snowCoverFor(double depthM);
 
 // X-Plane's runway state (sim/weather/region/runway_friction): 0 dry, 1-3 wet, 4-6 standing water, 7-9 snow, 10-12 ice, 13-15 both.
 struct RunwayGoal {
-    int state = -1;        // -1: left to X-Plane; 0 dry; 7..13 snow or ice
+    int state = -1;        // -1: left to X-Plane; 0 dry; 1..3 wet; 7..13 snow or ice
     bool reported = false; // from the report's own runway state group
     std::string why;
 };

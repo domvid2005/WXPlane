@@ -118,6 +118,19 @@ bool runwayGroup(const std::string& metar, int& state, std::string& text) {
     return any;
 }
 
+// What is falling now, from the report's weather groups: X-Plane's wet states 1 light, 2 moderate, 3 heavy; 0 nothing. Puddles (4-6) are
+// X-Plane's own to build up as it rains on.
+static int wetFalling(const std::string& wx) {
+    int w = 0;
+    std::istringstream in(wx);
+    for (std::string t; in >> t;) {
+        if (t.compare(0, 2, "VC") == 0 || t.find("BLSN") != std::string::npos || t.find("DRSN") != std::string::npos) continue;
+        for (const char* k : {"RA", "DZ", "SN", "SG", "PL", "GR", "GS", "UP"})
+            if (t.find(k) != std::string::npos) { w = std::max(w, t[0] == '-' ? 1 : t[0] == '+' ? 3 : 2); break; }
+    }
+    return w;
+}
+
 RunwayGoal runwayGoal(const Station& s, std::time_t now, double dryMin, double snowDepthM) {
     RunwayGoal g;
     const double age = reportAgeSeconds(s.report, now) / 60.0;
@@ -126,8 +139,10 @@ RunwayGoal runwayGoal(const Station& s, std::time_t now, double dryMin, double s
     if (runwayGroup(s.rawMetar, st, text)) {
         g.reported = true;
         g.why = "the airport reports its runway: " + text;
-        g.state = (st >= 1 && st <= 6) ? -1 : st;   // damp or wet: X-Plane's own water follows the rain
-        if (st == 0 && s.rainMinAgo == 0) { g.state = -1; g.why += ", but there is precipitation now"; }
+        g.state = st;
+        const int w = wetFalling(s.report.wxText);
+        if (st < 7 && w && s.report.hasTemp && s.report.tempC > 0.0) { g.state = std::max(st, w); g.reported = false; g.why += ", and there is precipitation now"; }   // at least: more water is X-Plane's to add
+        else if (st == 0 && s.rainMinAgo == 0) { g.state = -1; g.why += ", but there is precipitation now"; }
         return g;
     }
     // what is falling now, on a runway cold enough to keep it
@@ -153,7 +168,13 @@ RunwayGoal runwayGoal(const Station& s, std::time_t now, double dryMin, double s
         std::snprintf(b, sizeof b, "%s snow at %.0f C", fall == 1 ? "light" : fall == 2 ? "moderate" : "heavy", tc); g.why = b;
         return g;
     }
-    if (runwayShouldBeDry(s, now, dryMin, &g.why)) g.state = 0;
+    if (runwayShouldBeDry(s, now, dryMin, &g.why)) { g.state = 0; return g; }
+    // not dry: wet while it falls, damp until dryMin after it ended. At 0 C and below what is left may be ice or nothing: X-Plane's.
+    if (tc > 0.0 && tc < 90.0) {
+        const int w = wetFalling(s.report.wxText);
+        if (w) g.state = w;
+        else if (s.rainMinAgo >= 0 && !s.frozenRecent) g.state = 1;
+    }
     return g;
 }
 

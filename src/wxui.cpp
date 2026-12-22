@@ -3579,7 +3579,6 @@ void tabSettings(const UiData& d, const UiFonts& f, UiActions& act) {
             ImGui::PushStyleColor(ImGuiCol_FrameBg, v4(IM_COL32(32, 34, 38, 255)));
         }
         settingRow("Use ATIS", d.cfg->useAtis, "Merge the digital ATIS (D-ATIS, major US airports) over the METAR.", act.toggleAtis);
-        settingRow("Snow on the ground", d.cfg->groundSnow, ("Snow cover from the weather models' snow depth, and snow or ice on runways when the airport reports it. " + d.snowNote).c_str(), act.toggleGroundSnow);
         ImGui::Separator(); ImGui::Spacing();
         sectionTitle(f, "Turbulence & windshear");
         {   // one switch for both: turbulence at every altitude, and windshear near storms
