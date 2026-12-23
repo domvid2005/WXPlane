@@ -25,7 +25,7 @@ double remarkPrecipEndedMinAgo(const std::string& raw, int obsMinute, bool* froz
 bool parseDatisJson(const std::string& body, std::string& text);
 
 // NOAA's API answers with at most 400 reports and says nothing when it leaves some out. The whole search area is therefore asked for
-// its latest reports only; the last 2 hours (`history`, for the runways) are asked for a small area. Up to 5.1.15 the 2 hours were asked
+// its latest reports only; the last 2 hours (`history`, for the runways) are asked for a small area. Up to 5.1.14 the 2 hours were asked
 // for all of it, and where automatic stations report every 5-20 minutes airports went missing, the aircraft's own too (KHDN, 2026-12-21).
 std::string awcMetarUrl(double lat, double lon, double searchNm, bool history = false);
 // Puts the stations of a history request into the list: the same or a newer report takes the place of the one there.

@@ -1,4 +1,4 @@
-# WXPlane 5.1.16 – live real-world weather for X-Plane 12
+# WXPlane 5.1.15 – live real-world weather for X-Plane 12
 
 **WXPlane replaces X-Plane 12's weather with live, real-world data.** It reads airport reports, winds aloft, radar, turbulence and pilot reports, and keeps the weather around you current every 5 minutes, all the way along your route. Version 5.1.5 brings natural cloud shapes in rain and storms and a correct altimeter at airports above sea level. Version 5.1.4 shows WXPlane on Alpine Aviation's XPTablet. Version 5.1.3 showed the weather worldwide on the map and put the map on AviTab. Version 5.1.2 added a blend ring and update notices. Version 5.1.1 refined the clouds: natural coverage within each METAR category, cloud tops from the global model, and reported cloud bases kept exactly. Version 5.1 added a live g meter, a windshear odds slider, °T/°M throughout the window, storm and pilot report lists on the map, night dimming, and updates through SkunkCrafts Updater.
 
@@ -14,14 +14,11 @@ Free. No accounts and no API keys. Windows, macOS and Linux.
 - **Realistic windshear:** gust fronts and microburst outflow around real convective storms.
 - **Smooth:** downloads run in the background and every update fades in over 1–2 minutes. No freezes, no sudden jumps.
 
-## New in 5.1.16
-
-- **No more missing airports:** in areas with many frequently reporting stations, some airports could be left out, even the one you were at. Every airport in range is now included.
-- **Snow on the ground:** old snow now shows, from the weather models' snow depth. WXPlane leaves the snow alone while X-Plane's real weather is on or another snow add-on is running.
-- **Runways match the airport:** dry, wet, snow or ice, from the airport's own runway report when there is one, otherwise from its rain and snow. Checked again as you approach your destination and with every new report.
-
 ## New in 5.1.15
 
+- **No more missing airports:** in areas with many frequently reporting stations, some airports could be left out, even the one you were at. The nearest airports are now always included.
+- **Snow on the ground:** old snow now shows, from the weather models' snow depth. WXPlane leaves the snow alone while X-Plane's real weather is on or another snow add-on is running.
+- **Runways match the airport:** dry, wet, snow or ice, from the airport's own runway report when there is one, otherwise from its rain and snow. Checked again as you approach your destination and with every new report.
 - **No more stripes of fog on the ground from cruise height:** an airport's mist, haze or fog now stays near it, and visibility eases smoothly from one area to the next instead of stepping at hard edges.
 - **Works alongside AutoHaze:** WXPlane no longer overwrites the base visibility AutoHaze sets.
 

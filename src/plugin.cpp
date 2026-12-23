@@ -1406,7 +1406,7 @@ bool luaScriptRunning(const char* flyWithLuaPath, const char* const* keys, size_
     return false;
 }
 // The same for XPPython3's plugins (Resources/plugins/PythonPlugins, or the PythonPlugins folder inside XPPython3 itself): XPNOAAWeather
-// and other scripts that set the snow (5.1.16). `path` is XPPython3's own.
+// and other scripts that set the snow (5.1.15). `path` is XPPython3's own.
 bool pythonSnowPlugin(const std::string& path, std::string& found) {
     const char sep = XPLMGetDirectorySeparator()[0];
     size_t end = path.size();
@@ -1857,7 +1857,7 @@ void destroyMapLayers() {
     if (g_mapPireps) { XPLMDestroyMapLayer(g_mapPireps); g_mapPireps = nullptr; }
 }
 
-// ---- Snow on the ground (5.1.16, ground_snow) --------------------------------------------------------------------------------------------
+// ---- Snow on the ground (5.1.15, ground_snow) --------------------------------------------------------------------------------------------
 // X-Plane 12.4.4 and later has its own regional snow cover, but only with its real-world weather on; WXPlane sets the weather with that
 // off, so its users had bare ground under a foot of old snow. With it on, WXPlane never touches the snow. With it off, the snow depth of
 // the weather models (Open-Meteo) at the aircraft goes into X-Plane's snow cover, one value for the whole scene (X-Plane's control for it
@@ -2018,7 +2018,7 @@ void groundSnowTick() {
 // amounts, recent-weather groups), the sim's runway state is set to dry - only when it is wet or puddly, never when it shows snow or ice,
 // and never where WXPlane itself sends rain. The runway state is region-wide in X-Plane, so it follows the airport the aircraft is at
 // or approaching (within 8 nm, below 3,000 ft AGL). Everything it sees and does is logged with the prefix "dry runway".
-// 5.1.16: also on arrival at another airport (it was once per load only), and snow or ice on the runway where the report says so (its
+// 5.1.15: also on arrival at another airport (it was once per load only), and snow or ice on the runway where the report says so (its
 // runway state group, or snow or freezing rain falling at 0 C or below) - not while X-Plane's real weather or another add-on sets the snow.
 // Read / write a dataref by its own type (runway_friction: the weather screen's ground condition, 2026-11-06; read as an int it gave 0
 // whatever the screen said, so a wet ground was never seen as wet).
@@ -2107,7 +2107,7 @@ void dryRunwayTick() {
     static XPLMDataRef drAgl0 = XPLMFindDataRef("sim/flightmodel/position/y_agl");
     if (phase == kHold && nowC - decidedAt > std::chrono::seconds(60) && drAgl0 && XPLMGetDataf(drAgl0) / 0.3048 <= 3000.0)   // a new report at the airport: it is decided again
         for (const auto& s : *src) if (s.icao == icao && s.rawMetar != decidedObs && wx::distNm(lat, lon, s.lat, s.lon) < 8.0) { phase = kIdle; arrival = false; break; }
-    if (phase == kDone) {   // 5.1.16: another airport ahead (or the same one half an hour later), low enough to land there: look again
+    if (phase == kDone) {   // 5.1.15: another airport ahead (or the same one half an hour later), low enough to land there: look again
         const double since = std::chrono::duration<double>(nowC - decidedAt).count();
         const bool nowOurs = held && !xpOwnRealWeather() && snowAddon().empty();   // held back for X-Plane's real weather or an add-on, now gone
         if ((since < 60.0 && !nowOurs) || !drAgl0 || XPLMGetDataf(drAgl0) / 0.3048 > 3000.0) return;

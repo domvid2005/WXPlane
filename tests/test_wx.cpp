@@ -1813,7 +1813,7 @@ int main() {
         CHECK(buildXp(r, dc, now).precip > 0.0f);
     }
 
-    // ---- snow on the ground and runway state (5.1.16) ----------------------------------------------------------------------------------
+    // ---- snow on the ground and runway state (5.1.15) ----------------------------------------------------------------------------------
     {
         auto grp = [](const char* m) { int st = -1; std::string t; return runwayGroup(m, st, t) ? st : -1; };
         CHECK(grp("UUEE 061930Z 27005KT 9999 OVC020 M05/M08 Q1010 R24L/451293 NOSIG") == 7 && grp("UUEE 061930Z 27005KT Q1010 R24L/551293") == 8);

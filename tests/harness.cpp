@@ -94,7 +94,7 @@ int XPLMIsPluginEnabled(XPLMPluginID) { return 1; }
 // X-Plane's base (manual preset) clouds, rain and visibility: 83 cloud_coverage_percent[3], 84 rain_percent, 85 visibility_reported_sm
 static float g_baseCov[3] = {0, 0, 0}, g_baseRain = 0, g_baseVis = 20, g_baseSlp = 101325.0f;   // 86 sealevel_pressure_pas
 static float g_ambStrength = 1.0f, g_ambMinimum = 0.25f;   // 87, 88: X-Plane's cloud lighting art controls (5.1.10 cloud_brightness)
-static float g_snowNowX = 0.0f, g_frictionX = 0.0f;   // 89, 90 (5.1.16): X-Plane's snow cover control and runway state
+static float g_snowNowX = 0.0f, g_frictionX = 0.0f;   // 89, 90 (5.1.15): X-Plane's snow cover control and runway state
 static int g_snowSets = 0, g_frozenSets = 0;           // how often WXPlane wrote the snow cover, and snow or ice on the runway
 XPLMDataRef XPLMFindDataRef(const char* n) { if (std::strstr(n, "wxr/snow_now")) return (void*)89; if (std::strstr(n, "region/runway_friction")) return (void*)90; if (std::strstr(n, "new_clouds/ambient_strength")) return (void*)87; if (std::strstr(n, "new_clouds/ambient_minimum")) return (void*)88; if (std::strstr(n, "region/sealevel_pressure_pas")) return (void*)86; if (std::strstr(n, "region/cloud_coverage_percent")) return (void*)83; if (std::strstr(n, "region/rain_percent")) return (void*)84; if (std::strstr(n, "region/visibility_reported_sm")) return (void*)85; if (std::strstr(n, "region/change_mode")) return (void*)81; if (std::strstr(n, "region/variability_pct")) return (void*)82; if (std::strstr(n, "region/turbulence")) return (void*)79; if (std::strstr(n, "region/weather_source")) return (void*)80; return std::strstr(n, "use_real_weather") ? (void*)77 : std::strstr(n, "position/elevation") ? (void*)78 : std::strstr(n, "frame_rate_period") ? (void*)14 : std::strstr(n, "latitude") ? (void*)10 : std::strstr(n, "longitude") ? (void*)11 : std::strstr(n, "y_agl") ? (void*)13 : (void*)12; }
 int XPLMGetDatavf(XPLMDataRef r, float* out, int off, int n) {
@@ -645,7 +645,7 @@ CURLcode curl_easy_perform(CURL* c) {
         b += "]";
         e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
     }
-    if (e->url.find("hourly=snow_depth") != std::string::npos) {   // 5.1.16: 30 cm of old snow everywhere, or what a test sets
+    if (e->url.find("hourly=snow_depth") != std::string::npos) {   // 5.1.15: 30 cm of old snow everywhere, or what a test sets
         const long t = (long)std::time(nullptr);
         std::string b = "[";
         for (int k = 0; k < 9; ++k) b += std::string(k ? "," : "") + "{\"elevation\":200.0,\"hourly\":{\"time\":[" + std::to_string(t) + "],\"snow_depth\":[" + std::to_string(g_snowDepthM.load()) + "]}}";
@@ -1734,7 +1734,7 @@ static int runHighDeck() {
 
 // HARNESS_AUTOHAZE (5.1.15): AutoHaze (FlyWithLua) writes X-Plane's base visibility every frame in its Live mode with the override ticked.
 // WXPlane must leave it to AutoHaze after one try, still raise a low preset AutoHaze does not write, and do as before without AutoHaze.
-// HARNESS_SNOW (5.1.16): snow on the ground and on runways. WXPlane must never write either while X-Plane's real weather is on or another
+// HARNESS_SNOW (5.1.15): snow on the ground and on runways. WXPlane must never write either while X-Plane's real weather is on or another
 // add-on sets the snow; without them the models' snow depth shows, X-Plane's own value comes back at the end, and the runway is looked at
 // again on arrival at another airport.
 static int runSnow() {

@@ -1,5 +1,5 @@
 #pragma once
-// Snow on the ground and the state of the runway (5.1.16). See groundSnowTick and dryRunwayTick in plugin.cpp for how they are used.
+// Snow on the ground and the state of the runway (5.1.15). See groundSnowTick and dryRunwayTick in plugin.cpp for how they are used.
 #include <ctime>
 #include <string>
 #include <vector>

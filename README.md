@@ -606,7 +606,7 @@ Menu **Enable Realistic Turbulence** (on by default) and **Max Turbulence...** (
 
 Always on (no menu item); `dry_runway_min = 45` sets the dry time. It decides once per load, as soon as the first reports are in, and holds the
 ground dry for 90 s while X-Plane loads (it sets its own start-up ground state then). It decides again after a jump of more than 50 nm
-(a new flight or a reposition) and, since 5.1.16, on arrival at another airport and with every new report at the same one. Also since 5.1.16:
+(a new flight or a reposition) and, since 5.1.15, on arrival at another airport and with every new report at the same one. Also since 5.1.15:
 wet, snowy or icy runways from the report, and snow on the ground from the models (`ground_snow`), see the changelog. In between, X-Plane wets and dries the ground with the weather itself.
 - **History:** the METAR request now asks for the last 2 hours. Each station keeps its latest report; the older reports (up to 80 min
   back), begin/end remarks (`RAB10E35`, `RAE50`), hourly amounts (`P0000`) and recent-weather groups (`RERA`) tell when precipitation
