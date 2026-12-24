@@ -164,12 +164,14 @@ int XPLMGetDirectoryContents(const char* dir, int first, char* names, int bufSiz
 }
 char* XPLMExtractFileAndPath(char* p) { char* s = std::strrchr(p, g_hfs && !g_nativePaths ? ':' : '/'); if (s) *s = 0; return p; }
 static std::string g_navId;
+static bool (*g_fuzzNav)(const std::string&, char*, float*, float*) = nullptr;   // HARNESS_SCENARIOS: which made-up airports X-Plane knows
 XPLMNavRef XPLMFindNavAid(const char*, const char* id, float*, float*, int*, XPLMNavType) {
     g_navId = id;
     return g_navId == "KFAKE" ? XPLM_NAV_NOT_FOUND : 7; // the sim's airport database does not know KFAKE
 }
 void XPLMGetNavAidInfo(XPLMNavRef, XPLMNavType*, float* la, float* lo, float*, int*, float*, char* id, char*, char*) {
     static const struct { const char* id; float la, lo; } db[] = {{"KICT", 37.65f, -97.43f}, {"KEWK", 38.06f, -97.28f}, {"KSLN", 38.79f, -97.65f}};
+    if (g_fuzzNav && g_fuzzNav(g_navId, id, la, lo)) return;
     for (auto& e : db) if (g_navId == e.id) { std::strcpy(id, e.id); *la = e.la; *lo = e.lo; return; }
     std::strcpy(id, "????"); *la = *lo = 0;
 }
@@ -261,7 +263,8 @@ static void auditBatch() {
 static struct AuditReport { ~AuditReport() { if (g_offThreadXplm) { std::printf("[audit] X-Plane called from another thread %d time(s)\n", g_offThreadXplm); std::fflush(stdout); } if (g_auditMaxActive || g_auditBad) std::printf("[audit] records: at most %zu location records at once, closest pair %.3f nm, %d pair(s) under 0.05 nm, %d bad record(s)%s%s\n",
     g_auditMaxActive, g_auditMinNm, g_auditClose, g_auditBad, g_auditFirst.empty() ? "" : " - first: ", g_auditFirst.c_str()); } } g_auditReport;
 void XPLMSetWeatherAtLocation(double la, double lo, double el, XPLMWeatherInfo_t* i) { auditInfo("loc", la, lo, *i); slowSet(); g_calls.push_back({"loc", false, *i, la, lo, el}); g_active[recKey(la, lo)] = g_calls.back(); g_batchSet[recKey(la, lo)] = g_calls.back(); }
-void XPLMSetWeatherAtAirport(const char* id, XPLMWeatherInfo_t* i) { auditInfo(id, 0, 0, *i); slowSet(); if (std::strcmp(id, "KICT") == 0) { g_lastSentVis = i->visibility; g_lastSentInfo = *i; } g_calls.push_back({id, true, *i, 0, 0, 0}); }
+static std::map<std::string, Call> g_airportRecs;   // the airport records X-Plane holds
+void XPLMSetWeatherAtAirport(const char* id, XPLMWeatherInfo_t* i) { auditInfo(id, 0, 0, *i); slowSet(); if (std::strcmp(id, "KICT") == 0) { g_lastSentVis = i->visibility; g_lastSentInfo = *i; } g_calls.push_back({id, true, *i, 0, 0, 0}); g_airportRecs[id] = g_calls.back(); }
 
 
 // ---------------- mock window / drawing ----------------
@@ -334,6 +337,7 @@ static bool g_mist = false;      // HARNESS_MIST (5.1.15): the Florida airports,
 static bool g_florida = false;   // HARNESS_HIGHDECK (5.1.11): KFLL reports SCT160 BKN210, the airports around it nothing above 12,000 ft   // HARNESS_MILDURA (5.1.10): YMIA the only airport, "+SHRA SCT004 BKN013 BKN019", 1200 m
 static std::string g_cwidAlt = "3036";   // CWID's altimeter setting: wrong by about 15 hPa; HARNESS_APPROACH_GRADIENT: 3012, a real gradient across the area   // HARNESS_SPARSE: Yellowknife, the other airports 74-110 nm away, one of them with a wrong altimeter setting
 static bool g_highField = false;   // HARNESS_HIGHFIELD: four fields around Denver, 1,500-1,800 m high, 15-20 C colder than standard
+static bool g_island = false; static std::atomic<double> g_islandHpa{1006.3};   // HARNESS_ISLAND: one island and the model's sea-level pressure
 static bool g_ocean = false, g_oceanModel = false; static int g_oceanMetar = 0;   // HARNESS_OCEAN: METAR searches answer HTTP 204 (open water)   // HARNESS_TURB: pilot reports served for /api/data/pirep
 static std::string g_gtgnFile, g_gtgnName, g_gtgnHour, g_ecFile, g_ecIndex;   // synthetic turbulence data (HARNESS_TURB)
 static void (*g_ecBuild)(std::time_t run, int step) = nullptr;   // HARNESS_TURB: builds the synthetic ECMWF index/file for one run+step
@@ -410,6 +414,39 @@ static bool g_operaMainDead = false;   // the main bucket (CloudFerro) does not 
 static std::string operaTileFor(uint64_t off);
 // several worker threads download at once: the replies are built per thread (shared, two downloads at the same moment spoilt each other's
 // reply, and a scenario failed now and then with "unexpected response from aviationweather.gov")
+// ---- HARNESS_SCENARIOS: hundreds of made-up weather situations through the whole plugin -------------------------------------------------
+struct FuzzSt {
+    std::string id, raw; double lat, lon, elev; long obs;
+    // what the report says, kept from when it was written (never read back through the plugin's own parser)
+    double visM = -1; bool unlimited = false, fog = false, wet = false, clear = false, storm = false; double qnh = 0, sl = 0;
+    struct L { int cover; int ft; int kind; }; std::vector<L> cl; bool vv = false; int vvFt = 0;
+};
+static bool g_fuzz = false; static std::mutex g_fuzzM; static std::vector<FuzzSt> g_fuzzStations; static double g_fuzzT0 = 15, g_fuzzP = 1013; static unsigned g_fuzzSeed = 1; static int g_fuzzModel = 0;
+static double fz(double a, double b, unsigned salt) { unsigned h = salt * 2654435761u ^ (unsigned)(long)(a * 997) * 73856093u ^ (unsigned)(long)(b * 991) * 19349663u; h ^= h >> 15; h *= 0x5bd1e995u; h ^= h >> 13; return (h % 100000u) / 100000.0; }
+static std::string fuzzModel(const std::string& url) {
+    auto list = [&](const char* k) { std::vector<double> v; const char* s = std::strstr(url.c_str(), k); if (!s) return v; s += std::strlen(k); for (;;) { char* x; v.push_back(std::strtod(s, &x)); s = x; if (*s != ',') break; ++s; } return v; };
+    const auto la = list("latitude="), lo = list("longitude=");
+    const bool cloud = url.find("cloud_cover_1000hPa") != std::string::npos, snow = url.find("hourly=snow_depth") != std::string::npos;
+    static const int lv[] = {1000, 975, 950, 925, 900, 850, 800, 750, 700, 650, 600, 550, 500, 450, 400, 350, 300, 250, 200, 150, 100, 70};
+    static const double gh[] = {110, 320, 540, 760, 990, 1460, 1950, 2470, 3010, 3590, 4210, 4870, 5570, 6340, 7190, 8120, 9160, 10360, 11780, 13600, 16180, 18440};
+    std::string b = "["; char q[400];
+    for (size_t i = 0; i < la.size(); ++i) {
+        std::snprintf(q, sizeof q, "%s{\"latitude\":%.3f,\"longitude\":%.3f,\"elevation\":%d,\"hourly\":{\"time\":[%ld]", i ? "," : "", la[i], lo[i], g_fuzzModel & 1 ? 0 : 120, (long)std::time(nullptr)); b += q;
+        auto put = [&](const std::string& n, double v) { std::snprintf(q, sizeof q, ",\"%s\":[%.2f]", n.c_str(), v); b += q; };
+        if (snow) put("snow_depth", g_fuzzT0 < 0 ? fz(la[i], lo[i], g_fuzzSeed + 5) : 0);
+        else for (int k = 0; k < 22; ++k) {
+            const std::string n = std::to_string(lv[k]) + "hPa";
+            if (cloud) { if (lv[k] < 150) continue; put("cloud_cover_" + n, (g_fuzzModel >> 1) == 0 ? 0 : (g_fuzzModel >> 1) == 1 ? 100 : 100 * fz(la[i] + k, lo[i], g_fuzzSeed + 7)); put("geopotential_height_" + n, gh[k]); }
+            else { put("wind_speed_" + n, 5 + 150 * fz(k, 1, g_fuzzSeed)); put("wind_direction_" + n, 359 * fz(la[i], k, g_fuzzSeed + 1)); put("temperature_" + n, std::max(-80.0, g_fuzzT0 - 0.0065 * gh[k])); put("geopotential_height_" + n, gh[k]); }
+        }
+        if (cloud) { static const int wc[] = {0, 3, 45, 51, 61, 65, 71, 75, 95, 99, 66};
+            put("temperature_2m", g_fuzzT0); put("dew_point_2m", g_fuzzT0 - 6 * fz(la[i], lo[i], 3)); put("pressure_msl", g_fuzzP); put("wind_speed_10m", 60 * fz(la[i], lo[i], 4)); put("wind_direction_10m", 359 * fz(la[i], lo[i], 5)); put("wind_gusts_10m", 80 * fz(la[i], lo[i], 4));
+            put("visibility", 60 + 24000 * fz(la[i], lo[i], g_fuzzSeed + 6)); put("precipitation", std::max(0.0, 20 * fz(la[i], lo[i], g_fuzzSeed + 8) - 10)); put("snowfall", 0); put("weather_code", wc[(int)(fz(la[i], lo[i], g_fuzzSeed + 9) * 11) % 11]); }
+        b += "}}";
+    }
+    return b + "]";
+}
+
 CURLcode curl_easy_perform(CURL* c) {
     Easy* e = (Easy*)c;
     ++g_netRequests;
@@ -633,12 +670,40 @@ CURLcode curl_easy_perform(CURL* c) {
         }
         e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
     }
+    if (g_fuzz && e->url.find("aviationweather.gov/api/data/metar?bbox") != std::string::npos) {   // HARNESS_SCENARIOS
+        double la0 = 0, lo0 = 0, la1 = 0, lo1 = 0;
+        std::sscanf(e->url.c_str() + e->url.find("bbox=") + 5, "%lf,%lf,%lf,%lf", &la0, &lo0, &la1, &lo1);
+        std::string b = "[";
+        { std::lock_guard<std::mutex> l(g_fuzzM);
+          for (const auto& st : g_fuzzStations) if (st.lat >= la0 && st.lat <= la1 && st.lon >= lo0 && st.lon <= lo1) {
+            char q[200]; std::snprintf(q, sizeof q, "%s{\"icaoId\":\"%s\",\"obsTime\":%ld,\"lat\":%.4f,\"lon\":%.4f,\"elev\":%.0f,\"rawOb\":\"", b.size() > 1 ? "," : "", st.id.c_str(), st.obs, st.lat, st.lon, st.elev);
+            b += q + st.raw + "\"}"; } }
+        b += "]";
+        e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
+    }
+    if (g_fuzz && e->url.find("api.open-meteo.com") != std::string::npos) {
+        const std::string b = fuzzModel(e->url);
+        e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
+    }
+    if (g_island && e->url.find("aviationweather.gov/api/data/metar?bbox") != std::string::npos) {   // HARNESS_ISLAND: one airport, on the other side of the 180 degree line
+        double la0 = 0, lo0 = 0, la1 = 0, lo1 = 0;
+        std::sscanf(e->url.c_str() + e->url.find("bbox=") + 5, "%lf,%lf,%lf,%lf", &la0, &lo0, &la1, &lo1);
+        std::string b = "[";
+        if (la0 <= 28.2 && la1 >= 28.2 && lo0 <= -178.6 && lo1 >= -178.6) {
+            const std::time_t t = std::time(nullptr) - 600; std::tm u{}; gmtime_r(&t, &u);
+            char q[300];
+            std::snprintf(q, sizeof q, "{\"icaoId\":\"PMDY\",\"obsTime\":%ld,\"lat\":28.2,\"lon\":-178.6,\"elev\":4,\"rawOb\":\"PMDY %02d%02d%02dZ 09010KT 9999 FEW020 24/20 Q%04.0f\"}", (long)t, u.tm_mday, u.tm_hour, u.tm_min, g_islandHpa.load());
+            b += q;
+        }
+        b += "]";
+        e->status = 200; e->wf((char*)b.data(), 1, b.size(), e->wd); return 0;
+    }
     if (g_oceanModel && e->url.find("api.open-meteo.com") != std::string::npos && e->url.find("cloud_cover_1000hPa") != std::string::npos) {
         // HARNESS_OCEAN, second part: the model's clouds and surface weather at 9 nodes (a low overcast deck at 925 hPa, drizzle)
         const long t = (long)std::time(nullptr);
         std::string one = "{\"latitude\":45,\"longitude\":-35,\"elevation\":0.0,\"hourly\":{\"time\":[" + std::to_string(t) + "],"
                           "\"cloud_cover_925hPa\":[92],\"geopotential_height_925hPa\":[705],\"cloud_cover_500hPa\":[0],\"geopotential_height_500hPa\":[5589],"
-                          "\"temperature_2m\":[14.6],\"dew_point_2m\":[12.8],\"pressure_msl\":[1006.3],\"wind_speed_10m\":[18.2],\"wind_direction_10m\":[340],"
+                          "\"temperature_2m\":[14.6],\"dew_point_2m\":[12.8],\"pressure_msl\":[" + std::to_string(g_islandHpa.load()) + "],\"wind_speed_10m\":[18.2],\"wind_direction_10m\":[340],"
                           "\"wind_gusts_10m\":[20.2],\"visibility\":[24140],\"precipitation\":[0.1],\"snowfall\":[0],\"weather_code\":[51]}}";
         std::string b = "[";
         for (int k = 0; k < 9; ++k) b += (k ? "," : "") + one;
@@ -2020,6 +2085,214 @@ static int runJet() {
     return g_fail ? 1 : 0;
 }
 
+// HARNESS_ISLAND (5.1.15; customers over the Pacific, 2026-12-23): in cruise beside the 180 degree line with one airport within reach.
+// The model points must stay beside it, the weather must reach across the line, and a new pressure must come in slowly in flight.
+static int runIsland() {
+    const char* kCfg = hpath("WXPlane.cfg");
+    { FILE* f = std::fopen(kCfg, "w"); std::fputs("config_version = 32\nmanual_refresh_gap_s = 0\nradar = 0\nstartup_delay_s = 0\nstartup_wait_fps = 0\nstartup_staged = 0\nmax_age_hours = 40\nrealistic_turbulence = 0\n", f); std::fclose(f); }
+    g_island = true; g_oceanModel = true; g_loadingFlag = 0;
+    g_lat = 28.2; g_lon = 179.7; g_elev = 10500; g_agl = 10500;
+    char n[256], s[256], d[256];
+    CHECK(XPluginStart(n, s, d) == 1);
+    CHECK(XPluginEnable() == 1);
+    for (int i = 0; i < 1500 && g_logAll.find("all weather records handed to X-Plane") == std::string::npos; ++i) { g_cb(1, 1, i, nullptr); std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+    int west = 0, east = 0, off = 0, sl = 0, all = 0; bool pmdy = false;
+    for (const auto& kv : g_active) {
+        const Call& c = kv.second;
+        if (c.where == "PMDY" || (!c.airport && wx::distNm(c.lat, c.lon, 28.2, -178.6) < 0.3)) pmdy = true;
+        if (c.airport) continue;
+        ++all;
+        if (c.lon > 180.0 || c.lon < -180.0) ++off; else if (c.lon > 0) ++west; else ++east;
+        if (std::fabs(c.info.pressure_sl - 100630.0f) < 60.0f) ++sl;
+    }
+    std::printf("[island] records: %d west of the line, %d east, %d off the globe; PMDY %d; %d of %d with the sea-level pressure\n", west, east, off, pmdy, sl, all);
+    CHECK(pmdy && off == 0 && west > 30 && east > 30 && sl == all);
+    CHECK(g_logAll.find("a bug in WXPlane") == std::string::npos);
+    CHECK(g_logAll.find("only 1 airport(s) within 120 nm") != std::string::npos);
+    for (int i = 0; i < 2300; ++i) { g_cb(1, 1, i, nullptr); std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+    std::printf("[island] base sea-level pressure %.1f hPa\n", g_baseSlp / 100.0);
+    CHECK(std::fabs(g_baseSlp - 100630.0f) < 60.0f);
+    // new pressures under the aircraft 10 hPa lower: at most 1 hPa per write (20 s) in flight. (Over the island: its report is fetched
+    // anew every time, the model's answer is kept for 30 minutes. The aircraft is moved there in steps under the 50 nm of a reposition.)
+    g_islandHpa = 1002.5;
+    for (int k = 1; k <= 6; ++k) { g_lon = 179.7 + 1.7 * k / 6; if (g_lon > 180) g_lon -= 360; for (int i = 0; i < 30; ++i) { g_cb(1, 1, i, nullptr); std::this_thread::sleep_for(std::chrono::milliseconds(10)); } }
+    g_menuHandler(nullptr, (void*)(intptr_t)2);
+    float prev = g_baseSlp, worst = 0; int writes = 0;
+    for (int i = 0; i < 6500; ++i) { g_cb(1, 1, i, nullptr); if (g_baseSlp != prev) { worst = std::max(worst, std::fabs(g_baseSlp - prev)); prev = g_baseSlp; ++writes; } std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+    std::printf("[island] new pressure: now %.1f hPa in %d writes, largest %.2f hPa\n", g_baseSlp / 100.0, writes, worst / 100.0);
+    CHECK(writes >= 2 && worst <= 100.5f && g_baseSlp < 100450.0f);
+    CHECK(g_logAll.find("a bug in WXPlane") == std::string::npos);
+    XPluginDisable(); XPluginStop();
+    std::printf(g_fail ? "HARNESS_ISLAND FAILED (%d)\n" : "HARNESS_ISLAND OK (%d failures)\n", g_fail);
+    return g_fail ? 1 : 0;
+}
+
+// Every station's own record against what its report says, and every record against what X-Plane accepts.
+static int runScenarios() {
+    const bool radar = std::atoi(std::getenv("HARNESS_SCENARIOS")) == 2;
+    const int N = std::getenv("SCENARIO_N") ? std::atoi(std::getenv("SCENARIO_N")) : radar ? 40 : 240, first = std::getenv("SCENARIO_FIRST") ? std::atoi(std::getenv("SCENARIO_FIRST")) : 0;
+    const char* kCfg = hpath("WXPlane.cfg");
+    { FILE* f = std::fopen(kCfg, "w"); std::fprintf(f, "config_version = 32\nmanual_refresh_gap_s = 0\nradar = %d\nstartup_delay_s = 0\nstartup_wait_fps = 0\nstartup_staged = 0\nrealistic_turbulence = 0\nuse_atis = 0\nregen_weather_on_start = 0\n", radar ? 1 : 0); std::fclose(f); }
+    if (radar) { const std::string base = WX_HARNESS_DATA "/"; g_mrmsRefl = readFile((base + "mrms_refl.grib2.gz").c_str()); g_mrmsTop = readFile((base + "mrms_top.grib2.gz").c_str()); g_mrmsFlag = readFile((base + "mrms_flag.grib2.gz").c_str()); CHECK(!g_mrmsRefl.empty()); }
+    g_fuzz = true; g_loadingFlag = 0;
+    g_fuzzNav = [](const std::string& want, char* id, float* la, float* lo) { for (const auto& f : g_fuzzStations) if (f.id == want && (want[1] & 1)) { std::strcpy(id, want.c_str()); *la = (float)f.lat; *lo = (float)f.lon; return true; } return false; };
+    static const double kPlace[][2] = {{52, 5}, {-33, 151}, {1, 104}, {64, -21}, {-6, 107}, {35, 139}, {25, 55}, {-15, -47}, {28, 179.6}, {-17, -179.5}, {69, 18}, {-54, -68}, {5, -160}, {19, 72}, {-1, 36}, {47, 8}, {60, 90}, {-77, 166}, {82, -62}, {14, 121}};
+    static const char* kWx[] = {"", "", "", "", "-RA", "RA", "+RA", "-SN", "SN", "+SN", "-DZ", "BR", "HZ", "FG", "BCFG", "MIFG", "TSRA", "+TSRAGR", "-SHRA", "SHSN", "FZRA", "-FZDZ", "VCSH", "VCTS", "BLSN", "DU", "SA", "FU", "RASN", "PL", "-RA BR", "SN FZFG", "TS", "SQ", "UP", "IC"};
+    long holesPts = 0, holesOpen = 0; int holesSc = 0;
+    int bad = 0, stationsSeen = 0, recs = 0; std::map<std::string, int> kinds;
+    unsigned seed = 1;
+    auto rnd = [&](double a, double b) { seed = seed * 1664525u + 1013904223u; return a + (b - a) * ((seed >> 8) % 100000u) / 100000.0; };
+    auto ri = [&](int a, int b) { return (int)std::floor(rnd(a, b + 0.9999)); };
+    char n[256], s[256], d[256];
+    bool started = false;
+    for (int sc = first; sc < first + N; ++sc) {
+        seed = 7919u * (unsigned)sc + (radar ? 5u : 3u); for (int k = 0; k < 5; ++k) rnd(0, 1);
+        double lat = radar ? 37.6 + rnd(-1.2, 1.2) : kPlace[sc % 20][0] + rnd(-1, 1), lon = radar ? -97.4 + (sc % 2 ? 1.0 : -1.0) + rnd(-0.2, 0.2) : kPlace[sc % 20][1] + rnd(-0.3, 0.3);
+        lon = lon > 180 ? lon - 360 : lon < -180 ? lon + 360 : lon;
+        const double t9 = rnd(-18, 14), p9 = rnd(965, 1042);
+        const double T0 = radar ? 12.0 : std::max(-45.0, std::min(45.0, 30 - std::fabs(lat) * 0.7 + t9)), P = radar ? 1009.0 : p9;   // (radar: always the same place, where the model's answer is kept for 30 minutes)
+        const bool us = radar || sc % 3 == 0;
+        const int cnt = sc % 10 == 9 ? ri(0, 1) : ri(2, 34);
+        const double spread = rnd(0.4, 1.6);
+        std::vector<FuzzSt> v;
+        const int mood = ri(0, 5);   // 0 clear, 1 low overcast and fog, 2 storms, 3 snow or rain, 4-5 anything
+        // most situations hang together: up to 3 areas, each with its own kind of weather; every sixth is a patchwork of anything
+        struct Area { double la, lo; int wx, sky, cover, ft, layers, step; bool tcu; }; std::vector<Area> areas;
+        for (int a = ri(1, 3); a > 0; --a) areas.push_back({lat + rnd(-spread, spread), lon + rnd(-spread, spread), mood == 0 ? 0 : mood == 1 ? ri(11, 14) : mood == 2 ? ri(16, 18) : mood == 3 ? ri(4, 10) : ri(0, 35), ri(0, 9), ri(0, 3), mood == 1 ? ri(1, 12) * 100 : ri(2, 60) * 100, ri(1, 4), ri(8, 50) * 100, ri(0, 9) == 0});
+        const bool patchwork = sc % 6 == 5; const int highland = sc % 5 == 4 ? ri(500, 2400) : 0;
+        for (int k = 0; k < cnt; ++k) {
+            FuzzSt f; const std::time_t t = std::time(nullptr) - ri(1, 50) * 60; std::tm u{}; gmtime_r(&t, &u);
+            char q[200]; std::snprintf(q, sizeof q, "Z%c%c%c", 'A' + k % 26, 'A' + sc % 26, 'A' + (sc / 26 + k / 26) % 26); f.id = q; f.obs = (long)t;
+            f.lat = lat + rnd(-spread, spread); f.lon = lon + rnd(-spread, spread) / std::max(0.15, std::cos(lat * 0.01745)); f.lon = f.lon > 180 ? f.lon - 360 : f.lon < -180 ? f.lon + 360 : f.lon;
+            bool close = false; for (const auto& o : v) if (wx::distNm(o.lat, o.lon, f.lat, f.lon) < 4) close = true; if (close || std::fabs(f.lat) > 88) continue;
+            f.elev = highland + ri(0, 350);
+            std::snprintf(q, sizeof q, "%s %02d%02d%02dZ %s", f.id.c_str(), u.tm_mday, u.tm_hour, u.tm_min, ri(0, 2) ? "" : "AUTO "); f.raw = q;
+            // wind
+            const int wk = ri(0, 9);
+            if (wk == 0) f.raw += "00000KT "; else if (wk == 1) f.raw += "VRB03KT "; else if (wk == 2) { std::snprintf(q, sizeof q, "%03d%02dG%02dKT ", ri(1, 36) * 10, ri(35, 60), ri(65, 95)); f.raw += q; }
+            else if (wk == 3) { std::snprintf(q, sizeof q, "%03d%02dMPS ", ri(1, 36) * 10, ri(2, 20)); f.raw += q; } else if (wk == 4 && !us) f.raw += "/////KT ";
+            else { std::snprintf(q, sizeof q, "%03d%02dKT ", ri(1, 36) * 10, ri(2, 34)); f.raw += q; if (wk == 5) f.raw += "250V320 "; }
+            // weather, visibility
+            const Area* ar = &areas[0]; if (patchwork) ar = nullptr; else for (const auto& a : areas) if (std::hypot(a.la - f.lat, a.lo - f.lon) < std::hypot(ar->la - f.lat, ar->lo - f.lon)) ar = &a;
+            std::string wx = kWx[ar ? ar->wx : mood == 0 ? 0 : mood == 1 ? ri(11, 14) : mood == 2 ? ri(16, 18) : mood == 3 ? ri(4, 10) : ri(0, 35)];
+            f.fog = wx.find("FG") != std::string::npos;
+            const bool full = wx == "FG" || wx == "SN FZFG";
+            f.wet = wx.find("RA") != std::string::npos || wx.find("SN") != std::string::npos || wx.find("DZ") != std::string::npos || wx == "PL" || wx == "UP" || wx == "IC"; if (wx == "BLSN") f.wet = false;
+            f.storm = wx.find("TS") != std::string::npos;
+            const bool cavok = !us && wx.empty() && ri(0, 3) == 0;
+            if (cavok) { f.raw += "CAVOK "; f.unlimited = true; f.clear = true; }
+            else if (us) {
+                static const std::pair<const char*, double> sm[] = {{"M1/4SM", 402}, {"1/2SM", 805}, {"3/4SM", 1207}, {"1SM", 1609}, {"1 1/2SM", 2414}, {"2 1/2SM", 4023}, {"3SM", 4828}, {"5SM", 8047}, {"7SM", 11265}, {"10SM", -1}};
+                const int i = full ? ri(0, 1) : wx.empty() ? ri(8, 9) : ri(2, 9); f.raw += std::string(sm[i].first) + " "; if (sm[i].second < 0) f.unlimited = true; else f.visM = sm[i].second;
+            } else {
+                static const int m[] = {50, 200, 400, 800, 1200, 2000, 3500, 5000, 7000, 9000, 9999};
+                const int i = full ? ri(0, 3) : wx.empty() ? ri(9, 10) : ri(4, 10); std::snprintf(q, sizeof q, "%04d%s ", m[i], ri(0, 6) ? "" : "NDV"); f.raw += q; if (m[i] == 9999) f.unlimited = true; else f.visM = m[i];
+            }
+            if (full && ri(0, 1)) f.raw += us ? "R27/1200V2400FT " : "R27/0400N ";
+            if (!wx.empty()) f.raw += wx + " ";
+            // sky
+            if (!cavok) {
+                const int sk = mood == 0 ? 0 : full ? ri(1, 4) : ar ? (f.wet && ar->sky == 0 ? 3 : ar->sky) : ri(0, 9);
+                if (sk == 0) { f.raw += us ? (ri(0, 1) ? "CLR " : "SKC ") : (ri(0, 1) ? "NSC " : "NCD "); f.clear = true; }
+                else if (sk == 1 && full) { f.vv = true; f.vvFt = ri(0, 5) * 100; std::snprintf(q, sizeof q, "VV%03d ", f.vvFt / 100); f.raw += q; }
+                else {
+                    int ft = mood == 1 ? ri(1, 12) * 100 : ri(2, 60) * 100, cover = ri(0, 2); int layers = ri(1, 4);
+                    if (ar) { ft = std::max(1, ar->ft / 100 + ri(-1, 1)) * 100; cover = ar->cover; layers = ar->layers; }
+                    for (int L = 0; L < layers && ft < 25000; ++L) {
+                        static const char* cn[] = {"FEW", "SCT", "BKN", "OVC"};
+                        const int kind = f.storm && L == 0 ? 1 : (ar ? ar->tcu && L == 0 : ri(0, 14) == 0) ? 2 : 0;
+                        std::snprintf(q, sizeof q, "%s%03d%s ", cn[cover], ft / 100, kind == 1 ? "CB" : kind == 2 ? "TCU" : (!us && f.raw.find("AUTO") != std::string::npos && ri(0, 1)) ? "///" : ""); f.raw += q;
+                        f.cl.push_back({cover, ft, kind});
+                        if (cover == 3) break;
+                        cover = std::min(3, cover + ri(0, 1)); ft += ar ? ar->step : (ft < 5000 ? ri(5, 40) : ri(10, 90)) * 100;
+                    }
+                }
+            }
+            const int t0 = (int)std::lround(T0 - 0.0065 * f.elev + rnd(-2, 2)), td = t0 - ri(full ? 0 : 1, full ? 0 : 9);
+            // one sea-level pressure for the area; each airport's QNH is its own pressure brought down through the standard atmosphere
+            { const double sl = P + rnd(-0.7, 0.7), tk = 273.15 + t0 + 0.00325 * f.elev, ts = 288.15 - 0.00325 * f.elev; f.qnh = sl * std::exp(-0.0341632 * f.elev * (1 / tk - 1 / ts)); f.sl = sl; }
+            const int tm = ri(0, 24); if (tm) { std::snprintf(q, sizeof q, "%s%02d/%s%02d ", t0 < 0 ? "M" : "", std::abs(t0), td < 0 ? "M" : "", std::abs(td)); f.raw += q; }
+            if (us) { std::snprintf(q, sizeof q, "A%04d", (int)std::lround(f.qnh / 33.8639 * 100)); f.raw += q; f.raw += " RMK AO2 SLP132"; } else { std::snprintf(q, sizeof q, "Q%04d", (int)std::floor(f.qnh)); f.raw += q; if (ri(0, 2) == 0) f.raw += ri(0, 1) ? " NOSIG" : " TEMPO 0300 +TSRA OVC002CB"; }
+            v.push_back(f);
+        }
+        { std::lock_guard<std::mutex> l(g_fuzzM); g_fuzzStations = v; g_fuzzT0 = T0; g_fuzzP = P; g_fuzzSeed = (unsigned)sc * 31 + 1; g_fuzzModel = ri(0, 7); }
+        g_lat = lat; g_lon = lon; const bool ground = ri(0, 1) == 0; g_agl = ground ? 0 : 9000; g_elev = ground ? 100 : 9100;
+        auto count = [] { size_t c = 0; for (size_t p = g_logAll.find("all weather records handed to X-Plane"); p != std::string::npos; p = g_logAll.find("all weather records handed to X-Plane", p + 1)) ++c; return c; };
+        g_logAll.clear(); g_calls.clear(); g_active.clear(); g_airportRecs.clear(); g_auditBad = 0; g_auditFirst.clear();
+        if (!started) { CHECK(XPluginStart(n, s, d) == 1); CHECK(XPluginEnable() == 1); started = true; } else { XPluginDisable(); XPluginEnable(); }
+        const auto t0 = std::chrono::steady_clock::now(); int i = 0;
+        while (!count() && std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < 25) { g_cb(1, 1, i++, nullptr); std::this_thread::sleep_for(std::chrono::milliseconds(2)); }
+        auto fail = [&](const FuzzSt* f, const char* kind, const std::string& what) { ++bad; if (++kinds[kind] <= 6) std::printf("[scenario %d] %s: %s%s%s\n", sc, kind, what.c_str(), f ? " | " : "", f ? f->raw.c_str() : ""); };
+        if (!count()) { fail(nullptr, "no weather sent", g_logAll.substr(g_logAll.size() > 300 ? g_logAll.size() - 300 : 0)); continue; }
+        if (g_auditBad) fail(nullptr, "bad record", g_auditFirst);
+        if (g_logAll.find("a bug in WXPlane") != std::string::npos) fail(nullptr, "record refused", "");
+        char b[200]; bool over = false;
+        for (const auto& kv : g_active) {
+            const Call& c = kv.second; const auto& w = c.info; ++recs;
+            if (wx::distNm(c.lat, c.lon, lat, lon) <= w.radius_nm) over = true;
+            std::string why;
+            if (w.visibility < 49 || w.visibility > 100000) why = "visibility";
+            if (w.precip_rate < 0 || w.precip_rate > 1) why = "precipitation";
+            if (w.pressure_sl < 90000 || w.pressure_sl > 108000) why = "sea-level pressure " + std::to_string(w.pressure_sl);
+            for (int k = 0; k < XPLM_NUM_TEMPERATURE_LAYERS; ++k) if (w.temp_layers[k] > 60 || (w.temp_layers[k] < -95 && w.temp_layers[k] > -299)) why = "temperature";
+            for (int k = 0; k < XPLM_NUM_WIND_LAYERS; ++k) if (w.wind_layers[k].speed > 160 || w.wind_layers[k].direction < 0 || w.wind_layers[k].direction > 360) why = "wind";
+            float top = -1e9f;
+            for (int k = 0; k < 3; ++k) { const auto& L = w.cloud_layers[k]; if (!(L.coverage > 0)) continue;
+                if (L.coverage > 1.0f || L.cloud_type < 0 || L.cloud_type > 3) why = "cloud cover or type";
+                if (L.alt_top - L.alt_base > wx::xpMaxThicknessM(L.cloud_type) + 2) { std::snprintf(b, sizeof b, "cloud deeper than X-Plane allows (type %.1f, %.0f m)", L.cloud_type, L.alt_top - L.alt_base); why = b; }
+                if (!radar && L.coverage > 0.05f && L.alt_base < top) why = "cloud layers overlap"; if (L.coverage > 0.05f) top = std::max(top, L.alt_top); }
+            if (!why.empty()) { for (int k = 0; k < 3; ++k) { const auto& q = w.cloud_layers[k]; std::snprintf(b, sizeof b, " [%.0f-%.0f m %.0f%% t%.1f]", q.alt_base, q.alt_top, q.coverage * 100, q.cloud_type); why += b; } fail(nullptr, "record out of range", why + " (" + kv.first + ")"); }
+        }
+        for (const auto& f : v) { const auto it = g_airportRecs.find(f.id); if (it != g_airportRecs.end() && wx::distNm(f.lat, f.lon, lat, lon) <= it->second.info.radius_nm) over = true; }
+        // holes: places within 60 nm of the aircraft that no record covers
+        if (!g_active.empty() && v.size() > 0) {
+            int pts = 0, open = 0;
+            for (int a = -30; a <= 30; ++a) for (int o = -30; o <= 30; ++o) { if (a * a + o * o > 900) continue; const double pa = lat + a / 30.0, po = lon + o / 30.0 / std::max(0.05, std::cos(lat * 0.0174533)); ++pts; bool in = false;
+                for (const auto& kv : g_active) if (std::fabs(kv.second.lat - pa) < 0.6 && wx::distNm(kv.second.lat, kv.second.lon, pa, po) <= kv.second.info.radius_nm) { in = true; break; }
+                if (!in) for (const auto& f : v) { const auto it = g_airportRecs.find(f.id); if (it != g_airportRecs.end() && wx::distNm(f.lat, f.lon, pa, po) <= it->second.info.radius_nm) { in = true; break; } }
+                if (!in) ++open; }
+            holesPts += pts; holesOpen += open; if (open) ++holesSc;
+            if (open > pts / 50) { std::snprintf(b, sizeof b, "%.1f %% of the area within 60 nm", 100.0 * open / pts); fail(nullptr, "area without weather", b); }
+        }
+        if (!g_active.empty() && !over) fail(nullptr, "no record over the aircraft", std::to_string(v.size()) + " stations");
+        for (const auto& f : v) {
+            const Call* c = nullptr; for (const auto& kv : g_active) if (wx::distNm(kv.second.lat, kv.second.lon, f.lat, f.lon) < 0.05) c = &kv.second;
+            { const auto it = g_airportRecs.find(f.id); if (it != g_airportRecs.end()) c = &it->second; }
+            if (!c) { if (wx::distNm(lat, lon, f.lat, f.lon) < 115) fail(&f, "station missing", ""); continue; }
+            ++stationsSeen; const auto& w = c->info;
+            if (f.visM > 0 && !f.vv && !(f.fog) && std::fabs(w.visibility - f.visM) > 0.06 * f.visM) { std::snprintf(b, sizeof b, "%.0f m for %.0f m", w.visibility, f.visM); fail(&f, "visibility", b); }
+            if (f.fog && f.visM > 0 && w.visibility > f.visM * 1.06 && w.visibility > 1) { std::snprintf(b, sizeof b, "%.0f m for %.0f m", w.visibility, f.visM); fail(&f, "visibility in fog", b); }
+            if (f.unlimited && !f.fog && w.visibility < 9900) { std::snprintf(b, sizeof b, "%.0f m for 10 km or more", w.visibility); fail(&f, "visibility", b); }
+            if (f.wet && !(w.precip_rate > 0)) fail(&f, "no precipitation", "");
+            if (!f.wet && !radar && w.precip_rate > 0) { std::snprintf(b, sizeof b, "%.2f", w.precip_rate); fail(&f, "precipitation not reported", b); }
+            if (std::fabs(w.pressure_sl / 100.0 - f.sl) > 3.6) { std::snprintf(b, sizeof b, "%.1f for %.1f", w.pressure_sl / 100.0, f.sl); fail(&f, "pressure", b); }
+            // the ceiling: the lowest broken or overcast layer at its height
+            for (const auto& L : f.cl) if (L.cover >= 2) {
+                const double base = f.elev + L.ft * 0.3048; bool ok = false; std::string have;
+                for (int k = 0; k < 3; ++k) { const auto& q = w.cloud_layers[k]; if (q.coverage > 0.05f) { std::snprintf(b, sizeof b, " %.0f-%.0f m %.0f%% t%.1f", q.alt_base, q.alt_top, q.coverage * 100, q.cloud_type); have += b; } if (q.coverage >= 0.45f && std::fabs(q.alt_base - base) <= 160) ok = true; }
+                // X-Plane has 3 layers (2 beside ground fog): with more reported, or a towering cloud reaching through, another reported deck
+                // may stand for it; nothing may that is not in the report
+                if (!ok) { size_t rep = f.cl.size() + 1; bool solid = false, strange = false;
+                    for (int q = 0; q < 3; ++q) { const auto& c2 = w.cloud_layers[q]; if (c2.coverage <= 0.05f) continue; bool mine = c2.alt_base < f.elev + 60; for (const auto& L2 : f.cl) if (std::fabs(f.elev + L2.ft * 0.3048 - c2.alt_base) <= 160) mine = true; if (!mine) strange = true; if (mine && c2.coverage >= 0.45f && c2.cloud_type < 2.3f) solid = true; }
+                    if (rep >= 4 && solid && !strange) ok = true; }
+                if (!ok && !radar) { std::snprintf(b, sizeof b, "reported at %.0f m; sent%s", base, have.empty() ? " nothing" : have.c_str()); fail(&f, "ceiling", b); }
+                break;
+            }
+            if (f.clear && !radar && f.raw.find("MIFG") == std::string::npos && f.raw.find("BCFG") == std::string::npos) for (int k = 0; k < 3; ++k) { const auto& q = w.cloud_layers[k]; if (q.coverage > 0.1f && q.alt_base < f.elev + 3500) { std::snprintf(b, sizeof b, "%.0f m %.0f%%", q.alt_base, q.coverage * 100); { std::snprintf(b, sizeof b, "%.0f m %.0f%% (field at %.0f m)", q.alt_base, q.coverage * 100, f.elev); fail(&f, "cloud in a clear sky", b); } } }
+            bool cb = false; for (const auto& L : f.cl) if (L.kind == 1) cb = true;
+            if (!cb && !f.storm && !radar) for (int k = 0; k < 3; ++k) if (w.cloud_layers[k].coverage > 0.05f && w.cloud_layers[k].cloud_type > 2.7f) fail(&f, "thunderstorm cloud not reported", "");
+            if (cb) { bool has = false; for (int k = 0; k < 3; ++k) if (w.cloud_layers[k].coverage > 0.05f && w.cloud_layers[k].cloud_type > 2.7f) has = true; if (!has) { std::string h; for (int k = 0; k < 3; ++k) { const auto& q = w.cloud_layers[k]; std::snprintf(b, sizeof b, " [%.0f-%.0f m %.0f%% t%.1f]", q.alt_base, q.alt_top, q.coverage * 100, q.cloud_type); h += b; } fail(&f, "thunderstorm cloud missing", h); } }
+        }
+    }
+    XPluginDisable(); XPluginStop();
+    std::printf("[scenarios] %d situations, %d reports and %d records checked, %d problem(s)\n", N, stationsSeen, recs, bad);
+    for (const auto& k : kinds) std::printf("[scenarios]   %s: %d\n", k.first.c_str(), k.second);
+    std::printf("[scenarios] no weather at %.3f %% of the places within 60 nm, in %d situations\n", holesPts ? 100.0 * holesOpen / holesPts : 0.0, holesSc);
+    if (bad) ++g_fail;
+    std::printf(g_fail ? "HARNESS_SCENARIOS FAILED (%d)\n" : "HARNESS_SCENARIOS OK (%d failures)\n", g_fail);
+    return g_fail ? 1 : 0;
+}
+
 static int runOcean() {
     // 2026-11-09 crash report: "[WXPlane] no METARs within search radius" then X-Plane crashed (the open ocean).
     const char* kCfg = hpath("WXPlane.cfg");
@@ -2241,6 +2514,8 @@ int main() {
     if (std::getenv("HARNESS_STAGED")) { std::string base = WX_HARNESS_DATA "/"; g_mrmsRefl = readFile((base + "mrms_refl.grib2.gz").c_str()); g_mrmsTop = readFile((base + "mrms_top.grib2.gz").c_str()); g_tilePng = readFile((base + "tile.png").c_str()); return runStaged(); }
     if (std::getenv("HARNESS_TURB")) return runTurb();
     if (std::getenv("HARNESS_OCEAN")) return runOcean();
+    if (std::getenv("HARNESS_SCENARIOS")) return runScenarios();
+    if (std::getenv("HARNESS_ISLAND")) return runIsland();
     if (std::getenv("HARNESS_SPARSE") || std::getenv("HARNESS_SPARSE_OLD")) return runSparse();
     if (std::getenv("HARNESS_EDGES")) return runEdges();
     if (std::getenv("HARNESS_MILDURA")) return runMildura();

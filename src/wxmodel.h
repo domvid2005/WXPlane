@@ -33,6 +33,7 @@ struct XpCloud {
     float coverage = 0;  // 0..1
     float baseM = 0;     // MSL
     float topM = 0;      // MSL
+    bool guess = false;   // from a neighbour (CloudGroup::guess): the first to go when the slots run out
 };
 
 struct XpWind {

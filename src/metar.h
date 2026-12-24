@@ -11,6 +11,7 @@ struct CloudGroup {
     int cover = FEW;
     int baseFtAgl = 0;
     int kind = 0; // 0 none, 1 CB, 2 TCU
+    bool guess = false;   // not in the report: a neighbour's high cloud an automatic station cannot see (spreadHighCloud)
 };
 
 struct Report {

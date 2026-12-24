@@ -9,6 +9,7 @@
 #include <string>
 
 #include "../src/groundsnow.h"
+#include "../src/steadyalt.h"
 #include "../src/geo.h"
 #include "../src/json_mini.h"
 #include "../src/metar.h"
@@ -842,11 +843,27 @@ int main() {
         parseReport("KBOS 131654Z 36008KT 10SM FEW018 SCT030 OVC048 04/01 A2959", st.report);
         XpWx a = buildXp(st, cfg, now, nullptr, false);   // three decks, three slots
         CHECK(a.cloudCount == 3 && a.clouds[2].coverage >= 0.97f);
-        XpWx b = buildXp(st, cfg, now, nullptr, true);    // slot 0 kept for fog nearby: two slots, FEW018 left out
-        CHECK(b.cloudCount == 2 && b.clouds[0].coverage == 0.0f);
-        NEAR(b.clouds[1].baseM, 6 + 3000 * 0.3048, 1);    // SCT030 as reported (not joined with FEW018)
-        CHECK(b.clouds[1].coverage >= 0.35f && b.clouds[1].coverage <= 0.50f);
-        CHECK(b.clouds[2].coverage >= 0.97f);               // the overcast is there
+        // fog nearby (slot 0 kept free): up to 5.1.14 FEW018 was left out for it. All three reported decks go in now; the slots are sorted
+        // by height afterwards (matchEmptyLayers), so the free slot only cost a deck - a ceiling at 1,000 ft in "BKN010 BKN039TCU OVC062"
+        XpWx b = buildXp(st, cfg, now, nullptr, true);
+        CHECK(b.cloudCount == 3 && b.clouds[2].coverage >= 0.97f);
+        NEAR(b.clouds[0].baseM, 6 + 1800 * 0.3048, 1); NEAR(b.clouds[1].baseM, 6 + 3000 * 0.3048, 1);
+        {   Station c = st; parseReport("KBOS 131654Z 36008KT 9SM HZ BKN010 BKN039TCU OVC062 13/07 A2959", c.report);
+            const XpWx q = buildXp(c, cfg, now, nullptr, true);
+            CHECK(q.cloudCount == 3 && q.clouds[0].coverage >= 0.5f); NEAR(q.clouds[0].baseM, 6 + 1000 * 0.3048, 1); }
+        {   // two decks: slot 0 stays free as before
+            Station c = st; parseReport("KBOS 131654Z 36008KT 10SM SCT030 OVC048 04/01 A2959", c.report);
+            const XpWx q = buildXp(c, cfg, now, nullptr, true); CHECK(q.cloudCount == 2 && q.clouds[0].coverage == 0.0f); }
+        {   // a neighbour's high deck goes before a reported one
+            Station c = st; CloudGroup g; g.cover = CloudGroup::OVC; g.baseFtAgl = 14300; g.guess = true; c.report.clouds.push_back(g);
+            const XpWx q = buildXp(c, cfg, now, nullptr, false); CHECK(q.cloudCount == 3 && q.clouds[2].baseM < 1600); NEAR(q.clouds[0].baseM, 6 + 1800 * 0.3048, 1); }
+        {   // forms the parser lost up to 5.1.14, and precipitation that does not fall
+            Report r; parseReport("EHAM 131655Z AUTO 36008KT 9999 -RA BKN009/// OVC021/// 04/01 Q1002", r); CHECK(r.clouds.size() == 2 && r.clouds[0].baseFtAgl == 900 && r.clouds[0].kind == 0);
+            Report w; parseReport("EHAM 131655Z AUTO /////KT 0800 FG VV001 04/04 Q1002", w); CHECK(w.hasVis && w.visM == 800 && !w.hasWind);
+            Report s1, s2, s3, s4; parseReport("CYRB 131655Z 36030KT 1/2SM BLSN OVC010 M24/M27 A2959", s1); CHECK(s1.precip == 0 && s1.snow);
+            parseReport("CYRB 131655Z 36030KT 1/2SM SN BLSN OVC010 M24/M27 A2959", s2); CHECK(s2.precip > 0.4);
+            parseReport("KDEN 131655Z 36010KT 10SM TS SCT060CB 24/10 A2990", s3); CHECK(s3.precip == 0 && s3.thunder);
+            parseReport("KDEN 131655Z 36010KT 3SM -TSRA SCT060CB 24/10 A2990", s4); CHECK(s4.precip >= 0.69); }
         NEAR(b.clouds[2].baseM, 6 + 4800 * 0.3048, 1);
         Station many; many.icao = "KXYZ"; many.elevM = 0;
         parseReport("KXYZ 131654Z 36008KT 10SM FEW010 SCT020 BKN035 BKN050 OVC080 04/01 A2959", many.report);
@@ -1811,6 +1828,22 @@ int main() {
         CHECK(buildXp(d, dc, now).precip == 0.0f);
         Station r; r.elevM = 200; parseReport("KAAA 061951Z 27005KT 3SM RA OVC010 15/14 A3000", r.report);
         CHECK(buildXp(r, dc, now).precip > 0.0f);
+    }
+
+    // ---- steady altitude in flight, the 180 degree line (5.1.15) ---------------------------------------------------------------------------
+    {
+        CHECK(slpStep(0, 99000, true) == 99000.0f && slpStep(101325, 99000, false) == 99000.0f);   // the first write, and on the ground: straight there
+        CHECK(slpStep(101325, 99000, true) == 101225.0f && slpStep(99000, 101325, true) == 99100.0f && slpStep(99000, 99040, true) == 99040.0f);
+        const float lv[4] = {0, 5000, 10000, 15000}, t[4] = {15, -17, -50, -56}, up[4] = {1.5f, 1.5f, 1.5f, 1.5f}, dn[4] = {-1.5f, -1.5f, -1.5f, -1.5f}, none[4] = {0, 0, 0, 0};
+        const float sh = columnShiftFt(lv, t, up, 4, 10668);
+        CHECK(sh > 190 && sh < 220 && std::fabs(columnShiftFt(lv, t, dn, 4, 10668) + sh) < 0.1f);   // about 200 ft at FL350
+        NEAR(columnStepShare(lv, t, up, 4, 10668, 40), 40.0 / sh, 1e-4);
+        NEAR(columnStepShare(lv, t, dn, 4, 10668, 40), 40.0 / sh, 1e-4);
+        CHECK(columnStepShare(lv, t, none, 4, 10668, 40) == 1.0f && columnStepShare(lv, t, up, 4, 500, 40) == 1.0f && columnStepShare(lv, t, up, 4, -10, 40) == 1.0f);
+        CHECK(wrapLon(181.5) == -178.5 && wrapLon(-181.5) == 178.5 && wrapLon(180) == 180 && wrapLon(-180) == -180 && wrapLon(12) == 12);
+        CHECK(awcMetarUrlAcross(28, 100, 120).empty() && awcMetarUrlAcross(28, -80, 600).empty());
+        CHECK(awcMetarUrlAcross(0, 179.5, 120).find("bbox=-2.000,-180.000,2.000,-178.500") != std::string::npos);
+        CHECK(awcMetarUrlAcross(0, -179.5, 120).find("bbox=-2.000,178.500,2.000,180.000") != std::string::npos);
     }
 
     // ---- snow on the ground and runway state (5.1.15) ----------------------------------------------------------------------------------

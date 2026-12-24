@@ -450,6 +450,7 @@ XpWx buildXp(const Station& st, const Config& cfg, std::time_t now, const std::v
             if (mt > 0) thick = std::min({(double)xpMaxThicknessM(c.type), byCover, std::max(300.0, (double)(mt - c.baseM))});
         }
         c.topM = (float)std::min((double)kXpMaxTopM, c.baseM + thick);
+        c.guess = g.guess;
         layers.push_back(c);
     }
     // Clouds from the global model above what the report can see (2026-11-09): automatic stations report nothing above 12,000 ft, and
@@ -458,6 +459,9 @@ XpWx buildXp(const Station& st, const Config& cfg, std::time_t now, const std::v
     // levels with at least 30 % cover become one layer: cirrus from 7 km (at most 500 m deep, X-Plane's limit is 549 m), stratus-type
     // mid-level cloud below that (at most 1.5 km deep); coverage 85 % of the model's, at most 85 %. Not over an SKC report (an observer
     // saw no cloud at any height) and not for the model's own open-water points (their report already has the model's layers).
+    // 5.1.15: the lowest slot is kept free where fog is near, but not at the cost of a deck the airport reports: with three of them and no
+    // ground layer of its own, all three go in (BKN010 BKN039TCU OVC062 had lost its ceiling at 1,000 ft; matchEmptyLayers sorts the slots).
+    if (fogSlot && !x.fogLayerApplied && !ceilingInsteadOfMist && std::count_if(layers.begin(), layers.end(), [](const XpCloud& c) { return !c.guess; }) >= 3) fogSlot = false;
     bool modelLayersDone = false;
     if (cfg.modelClouds && aloft && !r.skyClearAll && !ownModelPoint) {
         if (!prof.empty()) {
@@ -517,6 +521,9 @@ XpWx buildXp(const Station& st, const Config& cfg, std::time_t now, const std::v
         const size_t fixed = (fogSlot && (x.fogLayerApplied || ceilingInsteadOfMist)) || (!fogSlot && x.fogLayerApplied) ? 1u : 0u;   // the ground layer
         const size_t room = fogSlot ? 2u : (3u - fixed);   // slots left for the decks above it
         auto rank = [](float c) { return c < 0.3f ? 0 : (c < 0.6f ? 1 : (c < 0.9f ? 2 : 3)); };
+        // 5.1.15: a high deck taken from a neighbour goes before anything the airport itself reports (it had pushed a broken ceiling out)
+        for (size_t i = layers.size(); i-- > fixed && layers.size() > fixed + room;)
+            if (layers[i].guess) layers.erase(layers.begin() + (long)i);
         while (layers.size() > fixed + room) {
             size_t drop = layers.size();
             for (size_t i = fixed; i < layers.size(); ++i) {
@@ -739,6 +746,7 @@ int spreadHighCloud(std::vector<Station>& st, double rangeNm) {
             CloudGroup g;
             g.cover = cover;
             g.kind = 0;
+            g.guess = true;
             g.baseFtAgl = (int)std::lround(s.baseMslFt - a.elevM / kFtToM);
             if (g.baseFtAgl < kHighFt) continue;
             r.clouds.push_back(g);

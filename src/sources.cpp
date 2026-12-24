@@ -211,6 +211,18 @@ double remarkPrecipEndedMinAgo(const std::string& raw, int obsMinute, bool* froz
     return best;
 }
 
+std::string awcMetarUrlAcross(double lat, double lon, double searchNm) {
+    const double dLat = searchNm / 60.0, dLon = searchNm / (60.0 * std::max(0.1, std::cos(lat * 3.14159265358979323846 / 180.0)));
+    double lo0, lo1;
+    if (lon + dLon > 180.0) { lo0 = -180.0; lo1 = std::min(180.0, lon + dLon - 360.0); }
+    else if (lon - dLon < -180.0) { lo0 = std::max(-180.0, lon - dLon + 360.0); lo1 = 180.0; }
+    else return "";
+    char buf[256];
+    std::snprintf(buf, sizeof buf, "https://aviationweather.gov/api/data/metar?bbox=%.3f,%.3f,%.3f,%.3f&format=json",
+                  std::max(-90.0, lat - dLat), lo0, std::min(90.0, lat + dLat), lo1);
+    return buf;
+}
+
 void mergeHistory(std::vector<Station>& all, std::vector<Station> near30) {
     for (auto& h : near30) {
         auto it = std::find_if(all.begin(), all.end(), [&](const Station& s) { return s.icao == h.icao; });

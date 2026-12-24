@@ -1,4 +1,5 @@
 #include "fetcher.h"
+#include "steadyalt.h"
 
 #include <chrono>
 #include <thread>
@@ -189,6 +190,11 @@ FetchResult Fetcher::fetch(const FetchRequest& rq) {
         std::string perr;
         std::vector<Station> all = parseAwcMetarJson(body, &perr);
         if (!perr.empty() && !body.empty()) { res.error = perr; setSvc(kSvcMetar, SvcState::Down, "unreadable answer: " + perr, now); copySvc(res); return res; }
+        {   // near the 180 degree line: the rest of the area, on its other side (without it the reports of this side stand)
+            const std::string ax = awcMetarUrlAcross(rq.lat, rq.lon, radius);
+            std::string xb, xe; long xs = 0;
+            if (!ax.empty() && httpGet(ax, xb, xs, xe)) mergeHistory(all, parseAwcMetarJson(xb));
+        }
         if (prevRadius == cfg.searchNm) {   // the reports of the last 2 hours near the aircraft (the runways' rain history); without them the latest reports stand
             std::string hb, he; long hs = 0;
             if (httpGet(awcMetarUrl(rq.lat, rq.lon, std::min(30.0, radius), true), hb, hs, he)) mergeHistory(all, parseAwcMetarJson(hb));
@@ -265,7 +271,7 @@ FetchResult Fetcher::fetch(const FetchRequest& rq) {
         std::vector<ModelPoint> mp = fetchModelClouds(rq, now, cNote);
         if (!mp.empty()) modelPts_ = mp;
         for (const auto& p : modelPts_)   // an earlier download may be from further back along the route: only the nodes still near count
-            if (p.sfc && p.mslHpa > 850 && p.mslHpa < 1100 && distNm(rq.lat, rq.lon, p.lat, p.lon) < 250.0) res.modelMsl.push_back({p.lat, p.lon, p.mslHpa});
+            if (p.sfc && p.mslHpa > 850 && p.mslHpa < 1100 && distNm(rq.lat, rq.lon, p.lat, p.lon) < 250.0) res.modelMsl.push_back({p.lat, p.lon, p.mslHpa, p.elevM});
         if (mp.empty()) setSvc(kSvcClouds, SvcState::Down, cNote.empty() ? std::string("no data") : cNote, now);
         else if (cNote.find("using the earlier download") != std::string::npos) { setSvc(kSvcClouds, SvcState::Degraded, cNote, now); svc_[kSvcClouds].lastOk = cloudTime_; }
         else { setSvc(kSvcClouds, SvcState::Ok, std::to_string(mp.size()) + " model point(s), downloaded " + hhmm(cloudTime_), now); svc_[kSvcClouds].lastOk = cloudTime_; }
@@ -280,17 +286,24 @@ FetchResult Fetcher::fetch(const FetchRequest& rq) {
         // Open water: no airport within the search radius. The model's surface weather at the lattice nodes becomes reports of its own
         // ("GFS..." stations, location records), so the weather around the aircraft follows the model instead of distant coasts.
         const bool noNear = keep.empty() || keep.front().distNm > cfg.searchNm;
-        if (cfg.oceanModelWeather && noNear) {
+        // 5.1.15: also with only one or two airports there (an island): they give the weather around them, and the model points over the sea
+        // farther than 60 nm from any airport the rest. Before, one island within reach replaced all of them: its weather went 120 nm out,
+        // and with a single pressure left there was no pressure field, so the pressure stood still for half an hour and then caught up at
+        // once (12-16 hPa beside a deep low in a simulated North Pacific crossing: altitude jumps of 300 ft; customers, 2026-12-23).
+        const size_t inReach = (size_t)std::count_if(keep.begin(), keep.end(), [&](const Station& s) { return s.distNm <= cfg.searchNm; });
+        if (cfg.oceanModelWeather && (noNear || inReach < 3)) {
+            const std::vector<Station> airports = keep;
             int added = 0;
             for (const auto& p : mp) {
                 if (!p.sfc) continue;
+                if (!noNear && (p.elevM > 10.0 || std::any_of(airports.begin(), airports.end(), [&](const Station& a) { return distNm(a.lat, a.lon, p.lat, p.lon) < 60.0; }))) continue;
                 Station st = modelStation(p, now);
                 st.distNm = distNm(rq.lat, rq.lon, st.lat, st.lon);
                 keep.push_back(std::move(st));
                 ++added;
             }
             std::sort(keep.begin(), keep.end(), [](const Station& a, const Station& b) { return a.distNm < b.distNm; });
-            if (added) widened += std::string(widened.empty() ? "" : "; ") + "no airport within " + std::to_string((int)cfg.searchNm) + " nm: " +
+            if (added) widened += std::string(widened.empty() ? "" : "; ") + (noNear ? std::string("no airport") : "only " + std::to_string(inReach) + " airport(s)") + " within " + std::to_string((int)cfg.searchNm) + " nm: " +
                                   std::to_string(added) + " global-model (GFS) points give the weather around the aircraft";
         }
     }
@@ -598,7 +611,6 @@ static double lonStepFor(double lat) {
     double st = c > 0.01 ? std::round(1.0 / c) : 6.0;
     return st < 1 ? 1 : st > 6 ? 6 : st;
 }
-static double wrapLon(double lo) { while (lo > 180) lo -= 360; while (lo < -180) lo += 360; return lo; }
 
 void Fetcher::chooseLattice(const FetchRequest& rq, std::time_t now) {
     const double d2r = 3.14159265358979323846 / 180.0;

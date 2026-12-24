@@ -28,6 +28,8 @@ bool parseDatisJson(const std::string& body, std::string& text);
 // its latest reports only; the last 2 hours (`history`, for the runways) are asked for a small area. Up to 5.1.14 the 2 hours were asked
 // for all of it, and where automatic stations report every 5-20 minutes airports went missing, the aircraft's own too (KHDN, 2026-12-21).
 std::string awcMetarUrl(double lat, double lon, double searchNm, bool history = false);
+// The part of that area beyond the 180 degree line (a box of longitudes cannot cross it); "" when there is none.
+std::string awcMetarUrlAcross(double lat, double lon, double searchNm);
 // Puts the stations of a history request into the list: the same or a newer report takes the place of the one there.
 void mergeHistory(std::vector<Station>& all, std::vector<Station> history);
 std::string datisUrl(const std::string& icao);

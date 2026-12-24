@@ -26,7 +26,7 @@ struct FetchRequest {
 };
 
 // The global model's sea-level pressure at one lattice node (5.1.9: the station pressures are checked against it where neighbours are few)
-struct MslPoint { double lat = 0, lon = 0, hpa = 0; };
+struct MslPoint { double lat = 0, lon = 0, hpa = 0, elevM = 0; };
 
 struct FetchResult {
     bool ok = false;

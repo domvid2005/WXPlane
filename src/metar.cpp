@@ -80,9 +80,9 @@ bool parseWx(const std::string& tok, Report& r) {
         double rate = 0;
         if (p == "DZ") rate = 0.15;
         else if (p == "RA") rate = 0.45;
-        else if (p == "SN") { rate = 0.45; r.snow = true; }
+        else if (p == "SN") { rate = hasD("BL") || hasD("DR") ? 0 : 0.45; r.snow = true; }   // blowing or drifting snow is lifted from the ground, none falls (5.1.15)
         else if (p == "GR" || p == "GS") rate = 0.5;
-        else if (p == "SG" || p == "IC" || p == "PL") { rate = 0.3; r.snow = true; }
+        else if (p == "SG" || p == "IC" || p == "PL") { rate = p == "IC" ? 0.05 : 0.3;   /* ice crystals: glitter in clear air */ r.snow = true; }
         else if (p == "UP") rate = 0.3;
         base = std::max(base, rate);
     }
@@ -92,7 +92,7 @@ bool parseWx(const std::string& tok, Report& r) {
         if (hasD("SH")) base *= 1.2;
         r.precip = std::max(r.precip, std::min(1.0, base));
     }
-    if (r.thunder) r.precip = std::max(r.precip, 0.7);
+    if (hasD("TS") && base > 0) r.precip = std::max(r.precip, 0.7);   // TS alone: thunder heard, no rain at the airport (5.1.15)
     return true;
 }
 
@@ -130,7 +130,7 @@ bool parseReport(const std::string& text, Report& r, bool isAtis) {
     static const std::regex reTime(R"(^(\d{2})(\d{2})(\d{2})Z$)");
     static const std::regex reTimeShort(R"(^(\d{2})(\d{2})Z$)");
     static const std::regex reWind(R"(^(\d{3}|VRB)(\d{2,3})(?:G(\d{2,3}))?(KT|MPS|KMH)$)");
-    static const std::regex reCloud(R"(^(FEW|SCT|BKN|OVC)(\d{3}|///)(CB|TCU)?$)");
+    static const std::regex reCloud(R"(^(FEW|SCT|BKN|OVC)(\d{3}|///)(CB|TCU|///)?$)");
     static const std::regex reVV(R"(^VV(\d{3}|///)$)");
     static const std::regex reTemp(R"(^(M?)(\d{2})/(M?)(\d{2})?$)");
     static const std::regex reAltA(R"(^A(\d{4})$)");
@@ -193,7 +193,7 @@ bool parseReport(const std::string& text, Report& r, bool isAtis) {
             }
             std::string core = tok;
             if (core.size() == 7 && core.compare(4, 3, "NDV") == 0) core.resize(4);
-            if (r.hasWind && r.clouds.empty() && !r.hasTemp && core.size() == 4 && isDigits(core)) {
+            if ((r.hasWind || (sawTime && !isAtis)) && r.clouds.empty() && !r.hasTemp && core.size() == 4   /* no wind in the report (/////KT): 5.1.15 */ && isDigits(core)) {
                 r.hasVis = true;
                 r.visM = std::atof(core.c_str());
                 if (r.visM >= 9999) r.visM = 10000;
@@ -208,7 +208,7 @@ bool parseReport(const std::string& text, Report& r, bool isAtis) {
             g.cover = c == "FEW" ? CloudGroup::FEW : c == "SCT" ? CloudGroup::SCT : c == "BKN" ? CloudGroup::BKN : CloudGroup::OVC;
             if (m[2].str() == "///") continue;
             g.baseFtAgl = std::atoi(m[2].str().c_str()) * 100;
-            g.kind = m[3].matched ? (m[3].str() == "CB" ? 1 : 2) : 0;
+            g.kind = m[3].str() == "CB" ? 1 : m[3].str() == "TCU" ? 2 : 0;   // BKN009///: an automatic station that cannot tell the cloud type (5.1.15; the layer was lost)
             r.clouds.push_back(g);
             continue;
         }

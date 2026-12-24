@@ -16,6 +16,8 @@ Free. No accounts and no API keys. Windows, macOS and Linux.
 
 ## New in 5.1.15
 
+- **Steady altitude over the ocean:** fixes altitude jumps near lone island airports, and new weather now moves the altimeter slowly in flight instead of in steps.
+- **Clouds and visibility closer to the report:** cloud layers and visibility from some automatic stations were being missed, and a reported ceiling could be lost when there was fog or high cloud nearby.
 - **No more missing airports:** in areas with many frequently reporting stations, some airports could be left out, even the one you were at. The nearest airports are now always included.
 - **Snow on the ground:** old snow now shows, from the weather models' snow depth. WXPlane leaves the snow alone while X-Plane's real weather is on or another snow add-on is running.
 - **Runways match the airport:** dry, wet, snow or ice, from the airport's own runway report when there is one, otherwise from its rain and snow. Checked again as you approach your destination and with every new report.
